@@ -128,7 +128,10 @@ class ArduinoClientTransport : public ITransport {
 
     /** @brief Non-blocking read from the stream. */
     size_t read(uint8_t* data, size_t length) override {
-        return client_.read(data, length);
+        const int read_now = client_.read(data, length);
+        return read_now > 0 && static_cast<size_t>(read_now) <= length
+            ? static_cast<size_t>(read_now)
+            : 0U;
     }
 
     /** @brief Check number of bytes available in the stream. */

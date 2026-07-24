@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Library: Arduino transports now reject zero-length and oversized reads, drain over-read TCP data correctly, and preserve request state when a concurrent operation returns `Busy`.
+- Library: Legacy device specifications and public payload builders now reject values that cannot be represented on the selected wire format instead of truncating them.
+- Library: Profile device-range upper bounds are no longer transport send guards; supported-family, syntax, command-limit, and wire-width validation remain enforced.
+- Tests: Added host, Arduino, transport-framing, busy-state, payload-size, and address-width regression coverage.
+
 ## [4.0.0] - 2026-07-17
 
 - Release: Bumped PlatformIO and Arduino library metadata and version-pinned install examples to `4.0.0`.

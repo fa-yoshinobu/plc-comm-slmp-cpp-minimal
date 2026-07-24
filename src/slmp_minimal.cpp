@@ -741,7 +741,11 @@ inline Error validateExtendUnitWordLength(size_t word_length) {
 }
 
 inline size_t encodeDeviceSpec(const DeviceAddress& device, CompatibilityMode mode, uint8_t* out, size_t capacity) {
+    // PROFILE_RANGE_NOT_A_TRANSPORT_GUARD: PLC profile device ranges are
+    // application metadata, not transport pre-send limits. Validate only
+    // syntax/device support and the selected wire representation width here.
     if (mode == CompatibilityMode::Legacy) {
+        if (device.number() > 0xFFFFFFUL) return 0;
         if (capacity < 4) return 0;
         out[0] = (uint8_t)(device.number() & 0xFFU);
         out[1] = (uint8_t)((device.number() >> 8U) & 0xFFU);
@@ -825,8 +829,14 @@ inline bool isLongCurrentOrDwordOnlyDevice(DeviceCode code) {
     return isLongCurrentValueDevice(code) || isDwordOnlyDirectWordDevice(code);
 }
 
+inline bool isDirectDeviceWireRepresentable(const DeviceAddress& device, PlcProfile profile) {
+    return compatibilityModeForPlcProfile(profile) != CompatibilityMode::Legacy ||
+           device.number() <= 0xFFFFFFUL;
+}
+
 inline Error validateDirectWordReadDevice(const DeviceAddress& device, uint16_t points, PlcProfile profile) {
     if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
@@ -841,6 +851,7 @@ inline Error validateDirectWordReadDevice(const DeviceAddress& device, uint16_t 
 
 inline Error validateDirectBitReadDevice(const DeviceAddress& device, PlcProfile profile) {
     if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isLongTimerStateReadOnlyDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
@@ -849,6 +860,7 @@ inline Error validateDirectBitReadDevice(const DeviceAddress& device, PlcProfile
 
 inline Error validateDirectBitWriteDevice(const DeviceAddress& device, PlcProfile profile) {
     if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) || isLongFamilyStateWriteDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
@@ -857,6 +869,7 @@ inline Error validateDirectBitWriteDevice(const DeviceAddress& device, PlcProfil
 
 inline Error validateDirectDWordReadDevice(const DeviceAddress& device, PlcProfile profile) {
     if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
@@ -865,6 +878,7 @@ inline Error validateDirectDWordReadDevice(const DeviceAddress& device, PlcProfi
 
 inline Error validateDirectWordWriteDevice(const DeviceAddress& device, PlcProfile profile) {
     if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) ||
         isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
@@ -874,6 +888,7 @@ inline Error validateDirectWordWriteDevice(const DeviceAddress& device, PlcProfi
 
 inline Error validateDirectDWordWriteDevice(const DeviceAddress& device, PlcProfile profile) {
     if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) ||
         isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
@@ -890,6 +905,9 @@ inline Error validateDirectDeviceList(const DeviceAddress* devices, size_t count
     }
     for (size_t i = 0; i < count; ++i) {
         if (devices[i].profile() != profile || profile == PlcProfile::Unspecified) {
+            return Error::InvalidArgument;
+        }
+        if (!isDirectDeviceWireRepresentable(devices[i], profile)) {
             return Error::InvalidArgument;
         }
         if (isUnsupportedDirectDevice(devices[i].code())) {
@@ -1649,6 +1667,10 @@ Error SlmpClient::startAsync(AsyncContext::Type type, size_t payload_length, uin
         return last_error_;
     }
 
+    if (payload_length > 0xFFFFU - 6U) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
     size_t request_header_size = (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
     if (tx_capacity_ < request_header_size + payload_length) {
         setError(Error::BufferTooSmall);
@@ -1899,7 +1921,14 @@ void SlmpClient::update(uint32_t now_ms) {
     size_t response_prefix_size = (frame_type_ == FrameType::Frame4E) ? kResponsePrefixSize4E : kResponsePrefixSize3E;
 
     if (state_ == State::Sending) {
-        size_t written = transport_.write(tx_buffer_ + bytes_transferred_, last_request_length_ - bytes_transferred_);
+        const size_t remaining = last_request_length_ - bytes_transferred_;
+        size_t written = transport_.write(tx_buffer_ + bytes_transferred_, remaining);
+        if (written > remaining) {
+            transport_.close();
+            setError(Error::TransportError);
+            state_ = State::Idle;
+            return;
+        }
         if (written > 0) {
             bytes_transferred_ += written;
             if (bytes_transferred_ == last_request_length_) {
@@ -1916,7 +1945,14 @@ void SlmpClient::update(uint32_t now_ms) {
             }
         }
     } else if (state_ == State::ReceivingPrefix) {
-        size_t read = transport_.read(rx_buffer_ + bytes_transferred_, response_prefix_size - bytes_transferred_);
+        const size_t requested = response_prefix_size - bytes_transferred_;
+        size_t read = transport_.read(rx_buffer_ + bytes_transferred_, requested);
+        if (read > requested) {
+            transport_.close();
+            setError(Error::TransportError);
+            state_ = State::Idle;
+            return;
+        }
         if (read > 0) {
             bytes_transferred_ += read;
             size_t datagram_bytes_remaining = 0U;
@@ -1984,6 +2020,12 @@ void SlmpClient::update(uint32_t now_ms) {
     } else if (state_ == State::ReceivingBody) {
         size_t to_read = last_response_length_ - (response_prefix_size + bytes_transferred_);
         size_t read = transport_.read(rx_buffer_ + response_prefix_size + bytes_transferred_, to_read);
+        if (read > to_read) {
+            transport_.close();
+            setError(Error::TransportError);
+            state_ = State::Idle;
+            return;
+        }
         if (read > 0) {
             bytes_transferred_ += read;
             if (response_prefix_size + bytes_transferred_ == last_response_length_) {
@@ -2006,6 +2048,12 @@ void SlmpClient::update(uint32_t now_ms) {
         const size_t remaining = body_length - bytes_transferred_;
         const size_t to_read = remaining < rx_capacity_ ? remaining : rx_capacity_;
         const size_t read = transport_.read(rx_buffer_, to_read);
+        if (read > to_read) {
+            transport_.close();
+            setError(Error::TransportError);
+            state_ = State::Idle;
+            return;
+        }
         if (read > 0U) {
             bytes_transferred_ += read;
             if (bytes_transferred_ == body_length) {
@@ -2854,6 +2902,7 @@ Error SlmpClient::readLongRetentiveTimer(int head_no, int points, LongTimerResul
 }
 
 Error SlmpClient::readLtcStates(int head_no, int points, bool* out, size_t capacity) {
+    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
     if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
         capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
@@ -2877,6 +2926,7 @@ Error SlmpClient::readLtcStates(int head_no, int points, bool* out, size_t capac
 }
 
 Error SlmpClient::readLtsStates(int head_no, int points, bool* out, size_t capacity) {
+    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
     if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
         capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
@@ -2900,6 +2950,7 @@ Error SlmpClient::readLtsStates(int head_no, int points, bool* out, size_t capac
 }
 
 Error SlmpClient::readLstcStates(int head_no, int points, bool* out, size_t capacity) {
+    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
     if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
         capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
@@ -2923,6 +2974,7 @@ Error SlmpClient::readLstcStates(int head_no, int points, bool* out, size_t capa
 }
 
 Error SlmpClient::readLstsStates(int head_no, int points, bool* out, size_t capacity) {
+    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
     if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
         capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
@@ -3356,6 +3408,7 @@ Error SlmpClient::writeExtendUnitBytes(uint32_t head_address, uint16_t module_no
 }
 
 Error SlmpClient::writeExtendUnitWords(uint32_t head_address, uint16_t module_no, const uint16_t* values, size_t count) {
+    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
     if (values == nullptr || validateExtendUnitWordLength(count) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;

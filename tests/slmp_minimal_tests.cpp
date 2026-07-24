@@ -1789,6 +1789,36 @@ void testValidationAndBoundaryFailures() {
                                       nullptr, 0, nullptr, 0, 1000U) == slmp::Error::InvalidArgument);
         assert(transport.writeHistory().empty());
     }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[128] = {};
+        uint8_t rx_buffer[128] = {};
+        const slmp::PlcProfile profile = slmp::PlcProfile::QnU;
+        slmp::SlmpClient plc(
+            transport,
+            profile,
+            slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U},
+            tx_buffer,
+            sizeof(tx_buffer),
+            rx_buffer,
+            sizeof(rx_buffer));
+        uint16_t value = 0U;
+        assert(plc.beginReadWords(
+                   slmp::DeviceAddress{profile, slmp::DeviceCode::D, 0xFFFFFFUL},
+                   1U,
+                   &value,
+                   1U,
+                   1000U) == slmp::Error::Ok);
+        plc.close();
+        assert(plc.beginReadWords(
+                   slmp::DeviceAddress{profile, slmp::DeviceCode::D, 0x1000000UL},
+                   1U,
+                   &value,
+                   1U,
+                   1000U) == slmp::Error::InvalidArgument);
+        assert(transport.writeHistory().empty());
+    }
 }
 
 void testTransportFailuresAndReconnectHelper() {
