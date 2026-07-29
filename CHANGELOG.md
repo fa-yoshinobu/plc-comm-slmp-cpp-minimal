@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-07-29
+
+- Release: Bumped PlatformIO and Arduino library metadata to `4.0.1`.
+
 ### Fixed
 
 - Library: Arduino transports now reject zero-length and oversized reads, drain over-read TCP data correctly, and preserve request state when a concurrent operation returns `Busy`.
