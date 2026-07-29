@@ -354,6 +354,26 @@ Acceptance criteria:
 - [x] Documentation, migration note, changelog, and generated API reference agree with the implementation.
 - [x] Final acceptance criteria verified and the item marked complete.
 
+## BH-LIVE-SLMP-20260729 — Supplemental bug-hunt live verification
+
+Scope: commit `a6edb96ac8e2564bed5b6cf37d1c336ad76d5c02`, profile `melsec:iq-r`, TCP
+`192.168.250.100:1025`.
+
+Target contract: the library communicates with the selected profile and sends profile-catalog range
+exceedances that fit the wire format instead of imposing the catalog as a pre-send upper bound.
+
+Acceptance evidence:
+
+- [x] `D100` one-word read succeeded with value `0` through the current C++ implementation.
+- [x] `R32768` reached the PLC and returned `PlcError`/`slmp_end_code_4031`; no pre-send
+  profile-range rejection occurred.
+- [x] The temporary R-capable live-runner adjustment was removed and the repository working tree
+  was clean after the probes.
+
+Disposition: all applicable supplemental live checks passed. J link-direct random/monitor layout
+was not part of this repository's bug-hunt delta. The `R32768` result remains PLC-side address
+evidence and does not authorize a communication-library profile-range guard.
+
 ## PROFILE-20260714-MX-R-RJ71EN71 — MX-R Ethernet-unit profile
 
 Implementation scope: public profile enum and parsing, profile defaults, capability lookup,
