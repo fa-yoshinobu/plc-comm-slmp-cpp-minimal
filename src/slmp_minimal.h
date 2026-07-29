@@ -1431,7 +1431,12 @@ class SlmpClient {
         } data;
     };
 
-    Error startAsync(AsyncContext::Type type, size_t payload_length, uint32_t now_ms);
+    Error startAsync(
+        AsyncContext::Type type,
+        size_t payload_length,
+        uint32_t now_ms,
+        bool extended_ql_layout = false
+    );
     void completeAsync();
     bool responseIdentityMatchesRequest() const;
     Error ensureBeginIdle() const;

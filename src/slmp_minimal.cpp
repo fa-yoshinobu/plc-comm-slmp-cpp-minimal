@@ -834,6 +834,30 @@ inline bool isDirectDeviceWireRepresentable(const DeviceAddress& device, PlcProf
            device.number() <= 0xFFFFFFUL;
 }
 
+inline bool isLongTimerDeviceSupportedForProfile(PlcProfile profile) {
+    switch (profile) {
+        case PlcProfile::IqR:
+        case PlcProfile::IqRRj71En71:
+        case PlcProfile::IqL:
+        case PlcProfile::MxF:
+        case PlcProfile::MxR:
+        case PlcProfile::MxRRj71En71:
+            return true;
+        case PlcProfile::IqF:
+        case PlcProfile::QCpu:
+        case PlcProfile::QCpuQj71E71100:
+        case PlcProfile::LCpu:
+        case PlcProfile::LCpuLj71E71100:
+        case PlcProfile::QnU:
+        case PlcProfile::QnUQj71E71100:
+        case PlcProfile::QnUDV:
+        case PlcProfile::QnUDVQj71E71100:
+        case PlcProfile::Unspecified:
+            return false;
+    }
+    return false;
+}
+
 inline Error validateDirectWordReadDevice(const DeviceAddress& device, uint16_t points, PlcProfile profile) {
     if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
     if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
@@ -917,8 +941,17 @@ inline Error validateDirectDeviceList(const DeviceAddress* devices, size_t count
     return Error::Ok;
 }
 
-inline Error validateLongTimerReadRange(int head_no, int points, PlcProfile profile) {
+inline Error validateLongTimerReadRange(
+    int head_no,
+    int points,
+    PlcProfile profile,
+    CompatibilityMode compatibility_mode
+) {
     if (head_no < 0 || points <= 0) return Error::InvalidArgument;
+    if (!isLongTimerDeviceSupportedForProfile(profile)) return Error::UnsupportedDevice;
+    if (compatibility_mode == CompatibilityMode::Legacy && static_cast<uint32_t>(head_no) > 0xFFFFFFUL) {
+        return Error::InvalidArgument;
+    }
     const size_t word_points = static_cast<size_t>(points) * 4U;
     return validateDirectWordAccessPoints(word_points, profile, false);
 }
@@ -986,9 +1019,37 @@ inline bool isValidHgModuleSlot(uint16_t slot) {
 }
 
 inline Error validateExtDeviceSpec(const ExtDeviceSpec& spec) {
+    if (spec.kind == ExtDeviceSpec::Kind::LinkDirect && spec.link.dev_no > 0xFFFFFFUL) {
+        return Error::InvalidArgument;
+    }
     if (spec.kind == ExtDeviceSpec::Kind::ModuleBuf && spec.mod.use_hg && !isValidHgModuleSlot(spec.mod.slot)) {
         return Error::InvalidArgument;
     }
+    return Error::Ok;
+}
+
+inline Error selectExtendedQlLayout(
+    const ExtDeviceSpec* first,
+    size_t first_count,
+    const ExtDeviceSpec* second,
+    size_t second_count,
+    CompatibilityMode compatibility_mode,
+    bool& use_ql_layout
+) {
+    bool has_link_direct = false;
+    bool has_other_layout = false;
+    const ExtDeviceSpec* lists[] = {first, second};
+    const size_t counts[] = {first_count, second_count};
+    for (size_t list = 0; list < 2U; ++list) {
+        for (size_t index = 0; index < counts[list]; ++index) {
+            if (lists[list][index].kind == ExtDeviceSpec::Kind::LinkDirect) has_link_direct = true;
+            else has_other_layout = true;
+        }
+    }
+    if (compatibility_mode == CompatibilityMode::iQR && has_link_direct && has_other_layout) {
+        return Error::InvalidArgument;
+    }
+    use_ql_layout = has_link_direct;
     return Error::Ok;
 }
 
@@ -1333,6 +1394,7 @@ inline Error encodeSelfTestPayload(
  * Format (always 11 bytes, always QL 3-byte number): 0x00 0x00 + dev_no(3LE) + dev_code(1) + 0x00 0x00 + j_net(1) + 0x00 + 0xF9
  */
 inline size_t encodeLinkDirectDeviceSpec(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint8_t* out, size_t capacity) {
+    if (dev_no > 0xFFFFFFUL) return 0;
     if (capacity < 11) return 0;
     out[0] = 0x00; out[1] = 0x00;
     out[2] = (uint8_t)(dev_no & 0xFFU);
@@ -1649,7 +1711,12 @@ TrafficStats SlmpClient::trafficStats() const {
     return TrafficStats{request_count_, tx_bytes_, rx_bytes_};
 }
 
-Error SlmpClient::startAsync(AsyncContext::Type type, size_t payload_length, uint32_t now_ms) {
+Error SlmpClient::startAsync(
+    AsyncContext::Type type,
+    size_t payload_length,
+    uint32_t now_ms,
+    bool extended_ql_layout
+) {
     if (!isConnectionSelectablePlcProfile(plc_profile_)) {
         setError(Error::InvalidArgument);
         return last_error_;
@@ -1829,11 +1896,11 @@ Error SlmpClient::startAsync(AsyncContext::Type type, size_t payload_length, uin
         case AsyncContext::Type::ReadRandomExt:
         case AsyncContext::Type::WriteRandomWordsExt:
             command = (type == AsyncContext::Type::ReadRandomExt) ? kCommandDeviceReadRandom : kCommandDeviceWriteRandom;
-            subcommand = (compatibility_mode_ == CompatibilityMode::Legacy) ? 0x0080U : 0x0082U;
+            subcommand = (compatibility_mode_ == CompatibilityMode::Legacy || extended_ql_layout) ? 0x0080U : 0x0082U;
             break;
         case AsyncContext::Type::WriteRandomBitsExt:
             command = kCommandDeviceWriteRandom;
-            subcommand = (compatibility_mode_ == CompatibilityMode::Legacy) ? 0x0081U : 0x0083U;
+            subcommand = (compatibility_mode_ == CompatibilityMode::Legacy || extended_ql_layout) ? 0x0081U : 0x0083U;
             break;
         case AsyncContext::Type::RegisterMonitorDevices:
             command = kCommandMonitorRegister;
@@ -1841,7 +1908,7 @@ Error SlmpClient::startAsync(AsyncContext::Type type, size_t payload_length, uin
             break;
         case AsyncContext::Type::RegisterMonitorDevicesExt:
             command = kCommandMonitorRegister;
-            subcommand = (compatibility_mode_ == CompatibilityMode::Legacy) ? 0x0080U : 0x0082U;
+            subcommand = (compatibility_mode_ == CompatibilityMode::Legacy || extended_ql_layout) ? 0x0080U : 0x0082U;
             break;
         case AsyncContext::Type::RunMonitorCycle:
             command = kCommandMonitorExecute;
@@ -2840,9 +2907,13 @@ Error SlmpClient::writeFloat32s(const DeviceAddress& device, const float* values
 Error SlmpClient::beginReadLongTimer(int head_no, int points, LongTimerResult* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::LongDevicePath);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
-        capacity < static_cast<size_t>(points)) {
+    if (out == nullptr || capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
+    if (range_error != Error::Ok) {
+        setError(range_error);
         return last_error_;
     }
     if (tx_capacity_ < 8U) {
@@ -2872,9 +2943,13 @@ Error SlmpClient::readLongTimer(int head_no, int points, LongTimerResult* out, s
 Error SlmpClient::beginReadLongRetentiveTimer(int head_no, int points, LongTimerResult* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::LongDevicePath);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
-        capacity < static_cast<size_t>(points)) {
+    if (out == nullptr || capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
+    if (range_error != Error::Ok) {
+        setError(range_error);
         return last_error_;
     }
     if (tx_capacity_ < 8U) {
@@ -2903,9 +2978,13 @@ Error SlmpClient::readLongRetentiveTimer(int head_no, int points, LongTimerResul
 
 Error SlmpClient::readLtcStates(int head_no, int points, bool* out, size_t capacity) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
-        capacity < static_cast<size_t>(points)) {
+    if (out == nullptr || capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
+    if (range_error != Error::Ok) {
+        setError(range_error);
         return last_error_;
     }
     if (!isAligned(rx_buffer_, alignof(LongTimerResult))) {
@@ -2927,9 +3006,13 @@ Error SlmpClient::readLtcStates(int head_no, int points, bool* out, size_t capac
 
 Error SlmpClient::readLtsStates(int head_no, int points, bool* out, size_t capacity) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
-        capacity < static_cast<size_t>(points)) {
+    if (out == nullptr || capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
+    if (range_error != Error::Ok) {
+        setError(range_error);
         return last_error_;
     }
     if (!isAligned(rx_buffer_, alignof(LongTimerResult))) {
@@ -2951,9 +3034,13 @@ Error SlmpClient::readLtsStates(int head_no, int points, bool* out, size_t capac
 
 Error SlmpClient::readLstcStates(int head_no, int points, bool* out, size_t capacity) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
-        capacity < static_cast<size_t>(points)) {
+    if (out == nullptr || capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
+    if (range_error != Error::Ok) {
+        setError(range_error);
         return last_error_;
     }
     if (!isAligned(rx_buffer_, alignof(LongTimerResult))) {
@@ -2975,9 +3062,13 @@ Error SlmpClient::readLstcStates(int head_no, int points, bool* out, size_t capa
 
 Error SlmpClient::readLstsStates(int head_no, int points, bool* out, size_t capacity) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || validateLongTimerReadRange(head_no, points, plc_profile_) != Error::Ok ||
-        capacity < static_cast<size_t>(points)) {
+    if (out == nullptr || capacity < static_cast<size_t>(points)) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
+    if (range_error != Error::Ok) {
+        setError(range_error);
         return last_error_;
     }
     if (!isAligned(rx_buffer_, alignof(LongTimerResult))) {
@@ -3140,7 +3231,8 @@ Error SlmpClient::writeBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no
 Error SlmpClient::beginReadWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::ExtLinkDirect);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || capacity < points || validateDirectWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
+    if (out == nullptr || capacity < points || dev_no > 0xFFFFFFUL ||
+        validateDirectWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
@@ -3169,7 +3261,8 @@ Error SlmpClient::readWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t d
 Error SlmpClient::beginWriteWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const uint16_t* values, size_t count, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::ExtLinkDirect);
     if (guard_error != Error::Ok) return guard_error;
-    if (values == nullptr || validateDirectWordAccessPoints(count, plc_profile_, true) != Error::Ok) {
+    if (values == nullptr || dev_no > 0xFFFFFFUL ||
+        validateDirectWordAccessPoints(count, plc_profile_, true) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
@@ -3211,7 +3304,8 @@ Error SlmpClient::writeWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t 
 Error SlmpClient::beginReadBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, bool* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::ExtLinkDirect);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || capacity < points || validateDirectBitAccessPoints(points, plc_profile_, false) != Error::Ok) {
+    if (out == nullptr || capacity < points || dev_no > 0xFFFFFFUL ||
+        validateDirectBitAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
@@ -3240,7 +3334,8 @@ Error SlmpClient::readBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t de
 Error SlmpClient::beginWriteBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const bool* values, size_t count, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::ExtLinkDirect);
     if (guard_error != Error::Ok) return guard_error;
-    if (values == nullptr || validateDirectBitAccessPoints(count, plc_profile_, true) != Error::Ok) {
+    if (values == nullptr || dev_no > 0xFFFFFFUL ||
+        validateDirectBitAccessPoints(count, plc_profile_, true) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
@@ -4593,6 +4688,14 @@ Error SlmpClient::beginReadRandomExt(
         guard_error = ensureExtProfileFeatureAllowed(dword_devices[i]);
         if (guard_error != Error::Ok) return guard_error;
     }
+    bool use_ql_layout = false;
+    validate_error = selectExtendedQlLayout(
+        word_devices, word_count, dword_devices, dword_count, compatibility_mode_, use_ql_layout
+    );
+    if (validate_error != Error::Ok) {
+        setError(validate_error);
+        return last_error_;
+    }
 
     if (tx_capacity_ < 2U) { setError(Error::BufferTooSmall); return last_error_; }
     tx_buffer_[0] = static_cast<uint8_t>(word_count);
@@ -4613,7 +4716,7 @@ Error SlmpClient::beginReadRandomExt(
     async_ctx_.data.readRandom.word_count = static_cast<uint16_t>(word_count);
     async_ctx_.data.readRandom.dword_values = dword_values;
     async_ctx_.data.readRandom.dword_count = static_cast<uint16_t>(dword_count);
-    return startAsync(AsyncContext::Type::ReadRandomExt, offset, now_ms);
+    return startAsync(AsyncContext::Type::ReadRandomExt, offset, now_ms, use_ql_layout);
 }
 
 Error SlmpClient::readRandomExt(
@@ -4672,6 +4775,14 @@ Error SlmpClient::beginWriteRandomWordsExt(
         setError(validate_error);
         return last_error_;
     }
+    bool use_ql_layout = false;
+    validate_error = selectExtendedQlLayout(
+        word_devices, word_count, dword_devices, dword_count, compatibility_mode_, use_ql_layout
+    );
+    if (validate_error != Error::Ok) {
+        setError(validate_error);
+        return last_error_;
+    }
 
     if (tx_capacity_ < 2U) { setError(Error::BufferTooSmall); return last_error_; }
     tx_buffer_[0] = static_cast<uint8_t>(word_count);
@@ -4689,7 +4800,7 @@ Error SlmpClient::beginWriteRandomWordsExt(
         writeLe32(tx_buffer_ + offset + written, dword_values[i]);
         offset += written + 4U;
     }
-    return startAsync(AsyncContext::Type::WriteRandomWordsExt, offset, now_ms);
+    return startAsync(AsyncContext::Type::WriteRandomWordsExt, offset, now_ms, use_ql_layout);
 }
 
 Error SlmpClient::writeRandomWordsExt(
@@ -4727,11 +4838,19 @@ Error SlmpClient::beginWriteRandomBitsExt(
         guard_error = ensureExtProfileFeatureAllowed(bit_devices[i]);
         if (guard_error != Error::Ok) return guard_error;
     }
+    bool use_ql_layout = false;
+    validate_error = selectExtendedQlLayout(
+        bit_devices, bit_count, nullptr, 0U, compatibility_mode_, use_ql_layout
+    );
+    if (validate_error != Error::Ok) {
+        setError(validate_error);
+        return last_error_;
+    }
 
     if (tx_capacity_ < 2U) { setError(Error::BufferTooSmall); return last_error_; }
     tx_buffer_[0] = static_cast<uint8_t>(bit_count);
     size_t offset = 1U;
-    size_t val_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 1U : 2U;
+    size_t val_size = (compatibility_mode_ == CompatibilityMode::Legacy || use_ql_layout) ? 1U : 2U;
     for (size_t i = 0; i < bit_count; ++i) {
         size_t written = encodeExtDeviceSpec(bit_devices[i], compatibility_mode_, tx_buffer_ + offset, tx_capacity_ - offset);
         if (written == 0) { setError(Error::BufferTooSmall); return last_error_; }
@@ -4742,7 +4861,7 @@ Error SlmpClient::beginWriteRandomBitsExt(
         }
         offset += written + val_size;
     }
-    return startAsync(AsyncContext::Type::WriteRandomBitsExt, offset, now_ms);
+    return startAsync(AsyncContext::Type::WriteRandomBitsExt, offset, now_ms, use_ql_layout);
 }
 
 Error SlmpClient::writeRandomBitsExt(const ExtDeviceSpec* bit_devices, const bool* bit_values, size_t bit_count) {
@@ -4839,6 +4958,14 @@ Error SlmpClient::beginRegisterMonitorDevicesExt(
         guard_error = ensureExtProfileFeatureAllowed(dword_devices[i]);
         if (guard_error != Error::Ok) return guard_error;
     }
+    bool use_ql_layout = false;
+    validate_error = selectExtendedQlLayout(
+        word_devices, word_count, dword_devices, dword_count, compatibility_mode_, use_ql_layout
+    );
+    if (validate_error != Error::Ok) {
+        setError(validate_error);
+        return last_error_;
+    }
 
     if (tx_capacity_ < 2U) { setError(Error::BufferTooSmall); return last_error_; }
     tx_buffer_[0] = static_cast<uint8_t>(word_count);
@@ -4854,7 +4981,7 @@ Error SlmpClient::beginRegisterMonitorDevicesExt(
         if (written == 0) { setError(Error::BufferTooSmall); return last_error_; }
         offset += written;
     }
-    return startAsync(AsyncContext::Type::RegisterMonitorDevicesExt, offset, now_ms);
+    return startAsync(AsyncContext::Type::RegisterMonitorDevicesExt, offset, now_ms, use_ql_layout);
 }
 
 Error SlmpClient::registerMonitorDevicesExt(
