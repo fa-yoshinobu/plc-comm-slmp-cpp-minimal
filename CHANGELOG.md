@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: PlatformIO installation examples no longer pin a library release and therefore install the latest available package.
+
 ## [4.0.1] - 2026-07-29
 
 - Release: Bumped PlatformIO and Arduino library metadata to `4.0.1`.
