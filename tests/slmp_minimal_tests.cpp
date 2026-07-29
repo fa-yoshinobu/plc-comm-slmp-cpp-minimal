@@ -1119,6 +1119,33 @@ void testUnsupportedLongFamilyCommandGuards() {
         assert(plc.writeRandomBitsExt(valid_hg_devices, bit_values, 1) == slmp::Error::UnsupportedDevice);
         assert(transport.lastWrite().empty());
     }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[128] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::LongTimerResult result[1] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        assert(plc.setManualProfile(slmp::PlcProfile::IqR, slmp::FrameType::Frame4E, slmp::CompatibilityMode::Legacy) == slmp::Error::Ok);
+
+        assert(plc.readLongTimer(0x01000000, 1, result, 1U) == slmp::Error::InvalidArgument);
+        assert(transport.lastWrite().empty());
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[128] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::LongTimerResult result[1] = {};
+        bool state[1] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqF, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+
+        assert(plc.readLongTimer(0, 1, result, 1U) == slmp::Error::UnsupportedDevice);
+        assert(plc.readLongRetentiveTimer(0, 1, result, 1U) == slmp::Error::UnsupportedDevice);
+        assert(plc.readLtcStates(0, 1, state, 1U) == slmp::Error::UnsupportedDevice);
+        assert(plc.readLstsStates(0, 1, state, 1U) == slmp::Error::UnsupportedDevice);
+        assert(transport.lastWrite().empty());
+    }
 }
 
 void testLinkDirectWriteDeviceGuards() {
@@ -1787,6 +1814,36 @@ void testValidationAndBoundaryFailures() {
         std::vector<uint16_t> words(97U, 0U);
         assert(plc.beginReadRandomExt(ext_word_devices.data(), ext_word_devices.size(), words.data(), words.size(),
                                       nullptr, 0, nullptr, 0, 1000U) == slmp::Error::InvalidArgument);
+        assert(transport.writeHistory().empty());
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[128] = {};
+        uint8_t rx_buffer[128] = {};
+        const slmp::PlcProfile profile = slmp::PlcProfile::QnU;
+        slmp::SlmpClient plc(
+            transport,
+            profile,
+            slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U},
+            tx_buffer,
+            sizeof(tx_buffer),
+            rx_buffer,
+            sizeof(rx_buffer));
+        uint16_t value = 0U;
+        assert(plc.beginReadWords(
+                   slmp::DeviceAddress{profile, slmp::DeviceCode::D, 0xFFFFFFUL},
+                   1U,
+                   &value,
+                   1U,
+                   1000U) == slmp::Error::Ok);
+        plc.close();
+        assert(plc.beginReadWords(
+                   slmp::DeviceAddress{profile, slmp::DeviceCode::D, 0x1000000UL},
+                   1U,
+                   &value,
+                   1U,
+                   1000U) == slmp::Error::InvalidArgument);
         assert(transport.writeHistory().empty());
     }
 }
@@ -3673,6 +3730,105 @@ void testLabelAbbreviationContract() {
         assert(plc.readRandomLabels(&reference, 1U, &result, 1U, &result_count, abbreviations, 0x10000U) == slmp::Error::InvalidArgument);
         assert(transport.lastWrite().empty());
     }
+
+}
+
+void testExtendedLinkDirectLayoutSelection() {
+    MockTransport transport;
+    uint8_t tx_buffer[256] = {};
+    uint8_t rx_buffer[256] = {};
+    slmp::SlmpClient plc(
+        transport,
+        slmp::PlcProfile::IqR,
+        slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U},
+        tx_buffer,
+        sizeof(tx_buffer),
+        rx_buffer,
+        sizeof(rx_buffer)
+    );
+    const slmp::ExtDeviceSpec link_word[] = {
+        slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::W, 0U),
+    };
+    const slmp::ExtDeviceSpec link_bit[] = {
+        slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::X, 0U),
+    };
+    uint16_t read_value = 0U;
+    const uint16_t write_value = 0x1234U;
+    const bool bit_value = true;
+
+    transport.queueResponse(makeResponse(makeGenericRequestWithSerial(0U, 0x0403U, 0x0080U), 0x0000U, {0x34U, 0x12U}));
+    assert(plc.readRandomExt(link_word, 1U, &read_value, 1U, nullptr, 0U, nullptr, 0U) == slmp::Error::Ok);
+    assert(read_value == 0x1234U);
+    assert(readLe16(transport.lastWrite().data() + 17U) == 0x0080U);
+    assert(transport.lastWrite().size() == 32U);
+    const uint8_t expected_read_payload[] = {
+        0x01U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
+        0xB4U, 0x00U, 0x00U, 0x01U, 0x00U, 0xF9U,
+    };
+    assert(std::memcmp(transport.lastWrite().data() + 19U, expected_read_payload, sizeof(expected_read_payload)) == 0);
+
+    transport.queueResponse(makeResponse(makeGenericRequestWithSerial(1U, 0x1402U, 0x0080U), 0x0000U, {}));
+    assert(plc.writeRandomWordsExt(link_word, &write_value, 1U, nullptr, nullptr, 0U) == slmp::Error::Ok);
+    assert(readLe16(transport.lastWrite().data() + 17U) == 0x0080U);
+    assert(transport.lastWrite().size() == 34U);
+    const uint8_t expected_write_payload[] = {
+        0x01U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
+        0xB4U, 0x00U, 0x00U, 0x01U, 0x00U, 0xF9U, 0x34U, 0x12U,
+    };
+    assert(std::memcmp(transport.lastWrite().data() + 19U, expected_write_payload, sizeof(expected_write_payload)) == 0);
+
+    transport.queueResponse(makeResponse(makeGenericRequestWithSerial(2U, 0x1402U, 0x0081U), 0x0000U, {}));
+    assert(plc.writeRandomBitsExt(link_bit, &bit_value, 1U) == slmp::Error::Ok);
+    assert(readLe16(transport.lastWrite().data() + 17U) == 0x0081U);
+    assert(transport.lastWrite().size() == 32U);
+    const uint8_t expected_bit_payload[] = {
+        0x01U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
+        0x9CU, 0x00U, 0x00U, 0x01U, 0x00U, 0xF9U, 0x01U,
+    };
+    assert(std::memcmp(transport.lastWrite().data() + 19U, expected_bit_payload, sizeof(expected_bit_payload)) == 0);
+
+    transport.queueResponse(makeResponse(makeGenericRequestWithSerial(3U, 0x0801U, 0x0080U), 0x0000U, {}));
+    assert(plc.registerMonitorDevicesExt(link_word, 1U, nullptr, 0U) == slmp::Error::Ok);
+    assert(readLe16(transport.lastWrite().data() + 17U) == 0x0080U);
+    assert(transport.lastWrite().size() == 32U);
+    assert(std::memcmp(transport.lastWrite().data() + 19U, expected_read_payload, sizeof(expected_read_payload)) == 0);
+
+    const size_t request_count = transport.writeHistory().size();
+    const slmp::ExtDeviceSpec mixed[] = {
+        slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::W, 0U),
+        slmp::ExtDeviceSpec::moduleBuf(1U, false, 0U),
+    };
+    uint16_t mixed_values[2] = {};
+    assert(plc.readRandomExt(mixed, 2U, mixed_values, 2U, nullptr, 0U, nullptr, 0U) == slmp::Error::InvalidArgument);
+    assert(plc.writeRandomWordsExt(mixed, mixed_values, 2U, nullptr, nullptr, 0U) == slmp::Error::InvalidArgument);
+    assert(plc.registerMonitorDevicesExt(mixed, 2U, nullptr, 0U) == slmp::Error::InvalidArgument);
+    const slmp::ExtDeviceSpec mixed_bits[] = {
+        slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::X, 0U),
+        slmp::ExtDeviceSpec::moduleBuf(1U, false, 0U),
+    };
+    const bool mixed_bit_values[] = {true, false};
+    // C++ exposes only link-direct or module-buffer semantic entries; module
+    // buffers are not writable through the random-bit route, so this mixed
+    // shape is rejected by the stronger device-route guard first.
+    assert(plc.writeRandomBitsExt(mixed_bits, mixed_bit_values, 2U) == slmp::Error::UnsupportedDevice);
+    assert(transport.writeHistory().size() == request_count);
+
+    const slmp::ExtDeviceSpec overflow[] = {
+        slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::W, 0x01000000UL),
+    };
+    const slmp::ExtDeviceSpec bit_overflow[] = {
+        slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::X, 0x01000000UL),
+    };
+    assert(plc.readRandomExt(overflow, 1U, &read_value, 1U, nullptr, 0U, nullptr, 0U) == slmp::Error::InvalidArgument);
+    assert(plc.writeRandomWordsExt(overflow, &write_value, 1U, nullptr, nullptr, 0U) == slmp::Error::InvalidArgument);
+    assert(plc.writeRandomBitsExt(bit_overflow, &bit_value, 1U) == slmp::Error::InvalidArgument);
+    assert(plc.registerMonitorDevicesExt(overflow, 1U, nullptr, 0U) == slmp::Error::InvalidArgument);
+    assert(plc.readWordsLinkDirect(1U, slmp::DeviceCode::W, 0x01000000UL, 1U, &read_value, 1U) == slmp::Error::InvalidArgument);
+    assert(plc.writeWordsLinkDirect(1U, slmp::DeviceCode::W, 0x01000000UL, &write_value, 1U) == slmp::Error::InvalidArgument);
+    bool read_bit = false;
+    assert(plc.readBitsLinkDirect(1U, slmp::DeviceCode::X, 0x01000000UL, 1U, &read_bit, 1U) == slmp::Error::InvalidArgument);
+    assert(plc.writeBitsLinkDirect(1U, slmp::DeviceCode::X, 0x01000000UL, &bit_value, 1U) == slmp::Error::InvalidArgument);
+    assert(transport.writeHistory().size() == request_count);
 }
 
 void testQSeriesBlockRouteGuard() {
@@ -4328,6 +4484,7 @@ int main() {
     testRandomAndBlock();
     testMonitorSemanticContract();
     testUnsupportedLongFamilyCommandGuards();
+    testExtendedLinkDirectLayoutSelection();
     testLinkDirectWriteDeviceGuards();
     testTargetAndMonitoringTimerHeaders();
     testHgQualifiedDeviceNeverChangesUserSelectedRequestTarget();

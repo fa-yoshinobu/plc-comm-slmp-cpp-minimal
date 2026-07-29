@@ -22,12 +22,13 @@ class FakeClient final : public Client {
     }
     uint8_t connected() override { return connected_ ? 1U : 0U; }
     size_t write(const uint8_t*, size_t length) override { return length; }
-    int read(uint8_t*, size_t) override { return 0; }
+    int read(uint8_t*, size_t) override { return read_result_; }
     int available() override { return 0; }
 
     int connect_result_ = 1;
     bool connected_ = false;
     bool stopped_ = false;
+    int read_result_ = 0;
 };
 
 class FakeUdp final : public UDP {
@@ -144,6 +145,13 @@ std::vector<uint8_t> makeResponse(const std::vector<uint8_t>& request, uint16_t 
 }  // namespace
 
 int main() {
+    {
+        FakeClient client;
+        client.read_result_ = -1;
+        slmp::ArduinoClientTransport transport(client, acceptKeepAlive);
+        uint8_t byte = 0U;
+        assert(transport.read(&byte, 1U) == 0U);
+    }
     {
         FakeClient client;
         slmp::ArduinoClientTransport transport(client, acceptKeepAlive);
