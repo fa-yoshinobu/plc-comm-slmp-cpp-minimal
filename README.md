@@ -12,7 +12,7 @@ This library is part of the plc-comm family. See the [package matrix](https://fa
 
 ## Supported PLC profiles
 
-The maintained profile table is in [PLC profiles](docsrc/user/PROFILES.md). Choose one exact canonical PLC profile from that table.
+The maintained profile table is in [PLC profiles](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/PROFILES/). Choose one exact canonical PLC profile from that table.
 
 ## Strict profile
 
@@ -90,11 +90,14 @@ missing or fails, the transport closes the socket and reports connection failure
 | Page | Use it for |
 | --- | --- |
 | [Full documentation site](https://fa-yoshinobu.github.io/plc-comm-docs-site/) | Unified docs for all PLC communication libraries. |
-| [Getting started](docsrc/user/GETTING_STARTED.md) | Install the library, choose a profile, and make your first read and write. |
-| [Usage guide](docsrc/user/USAGE_GUIDE.md) | Use the low-level and high-level APIs in application code. |
-| [API reference](docsrc/user/API_REFERENCE.md) | Generated reference for the public C++ headers. |
+| [Getting started](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/GETTING_STARTED/) | Install the library, choose a profile, and make your first read and write. |
+| [Usage guide](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/USAGE_GUIDE/) | Use the low-level and high-level APIs in application code. |
+| [API reference](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/API_REFERENCE/) | Generated reference for the public C++ headers. |
 | [SLMP profile reference](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/profile-reference/) | Device families, value types, address forms, and profile limits. |
-| [PLC profiles](docsrc/user/PROFILES.md) | Canonical profile names, API selectors, frame types, compatibility modes, and cautions. |
+| [PLC profiles](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/PROFILES/) | Canonical profile names, API selectors, frame types, compatibility modes, and cautions. |
+| [Gotchas](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/GOTCHAS/) | Check whether this library has any current library-specific caveats. |
+| [Performance](https://fa-yoshinobu.github.io/plc-comm-docs-site/performance/) | See measured latency, throughput, and long-run soak results from real PLC hardware. |
+| [Choosing a Language](https://fa-yoshinobu.github.io/plc-comm-docs-site/choosing-a-language/) | Compare the .NET, Python, Rust, C++, and Node-RED implementations before you pick one. |
 | [Examples](examples/README.md) | Maintained example folders and PlatformIO commands. |
 
 ## License and registry
