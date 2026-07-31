@@ -280,6 +280,14 @@ bool slmp::ArduinoClientTransport::connected() const override
 
 Check if the TCP socket is connected.
 
+#### `maximumRequestFrameSize`
+
+```cpp
+size_t slmp::ArduinoClientTransport::maximumRequestFrameSize() const override
+```
+
+TCP is stream-oriented; the SLMP data-length field is the limit.
+
 #### `writeAll`
 
 ```cpp
@@ -376,6 +384,14 @@ bool slmp::ArduinoUdpTransport::connected() const override
 ```
 
 True if the transport is initialized.
+
+#### `maximumRequestFrameSize`
+
+```cpp
+size_t slmp::ArduinoUdpTransport::maximumRequestFrameSize() const override
+```
+
+IPv4 UDP maximum complete datagram payload.
 
 #### `writeAll`
 
@@ -553,6 +569,16 @@ virtual bool slmp::ITransport::connected() const =0
 ```
 
 Check connection status.
+
+#### `maximumRequestFrameSize`
+
+```cpp
+virtual size_t slmp::ITransport::maximumRequestFrameSize() const =0
+```
+
+Maximum complete request frame accepted by this transport.
+
+Stream transports return static_cast<size_t>(-1). Datagram adapters return their complete datagram ceiling. Every custom transport must declare this explicitly so a datagram transport cannot silently bypass request-size validation.
 
 #### `writeAll`
 
@@ -1902,7 +1928,7 @@ Error slmp::SlmpClient::readArrayLabels(const LabelArrayReadPoint *points, size_
 
 Read array labels from the PLC (command 0x041A).
 
-points Array of read point descriptors. point_count Number of points. out Output buffer for results. result.data pointers are valid until the next operation. out_capacity Capacity of out buffer (in elements). out_count Receives the number of results written. abbrevs Optional abbreviation label names (may be nullptr). abbrev_count Number of abbreviation labels.
+points Array of read point descriptors. point_count Number of points. out Output buffer for results. result.data pointers are valid until the next operation. out_capacity Capacity of out buffer (in elements). out_count Receives the number of results written. abbrevs Optional abbreviation label names (may be nullptr). abbrev_count Number of abbreviation labels. Response count, unit, logical length, payload bounds, and trailing data are validated before success is returned.
 
 | Parameter | Description |
 | --- | --- |
@@ -1929,6 +1955,8 @@ Error slmp::SlmpClient::writeArrayLabels(const LabelArrayWritePoint *points, siz
 ```
 
 Write array labels to the PLC (command 0x141A).
+
+Requires the exact padded two-byte wire length for every point.
 
 #### `beginWriteArrayLabels`
 
@@ -1973,6 +2001,8 @@ Error slmp::SlmpClient::writeRandomLabels(const LabelRandomWritePoint *points, s
 ```
 
 Write random labels to the PLC (command 0x141B).
+
+Every write buffer must have a positive, even byte length.
 
 #### `beginWriteRandomLabels`
 
@@ -2893,6 +2923,8 @@ Number of characters (not bytes)
 
 Single label read entry for SlmpClient::readArrayLabels.
 
+Unit 0 is a logical bit count and occupies ceil(length / 16) * 2 wire bytes. Unit 1 is a logical byte count and occupies ceil(length / 2) * 2 wire bytes.
+
 #### Fields
 
 #### `label`
@@ -2907,7 +2939,7 @@ LabelName slmp::LabelArrayReadPoint::label
 uint8_t slmp::LabelArrayReadPoint::unit_specification
 ```
 
-0=word (2 bytes/element), 1=byte (1 byte/element)
+0=bit, 1=byte
 
 #### `array_data_length`
 
@@ -2915,7 +2947,7 @@ uint8_t slmp::LabelArrayReadPoint::unit_specification
 uint16_t slmp::LabelArrayReadPoint::array_data_length
 ```
 
-Number of elements
+Logical bit or byte count; must be non-zero
 
 ### Struct `slmp::LabelArrayReadResult`
 
@@ -2939,7 +2971,7 @@ Data type identifier
 uint8_t slmp::LabelArrayReadResult::unit_specification
 ```
 
-0=word, 1=byte
+0=bit, 1=byte
 
 #### `array_data_length`
 
@@ -2947,7 +2979,7 @@ uint8_t slmp::LabelArrayReadResult::unit_specification
 uint16_t slmp::LabelArrayReadResult::array_data_length
 ```
 
-Number of elements
+Logical bit or byte count
 
 #### `data`
 
@@ -2969,6 +3001,8 @@ Byte length of data
 
 Single label write entry for SlmpClient::writeArrayLabels.
 
+data_bytes must equal the padded two-byte wire length derived from unit_specification and array_data_length.
+
 #### Fields
 
 #### `label`
@@ -2983,7 +3017,7 @@ LabelName slmp::LabelArrayWritePoint::label
 uint8_t slmp::LabelArrayWritePoint::unit_specification
 ```
 
-0=word, 1=byte
+0=bit, 1=byte
 
 #### `array_data_length`
 
@@ -2991,7 +3025,7 @@ uint8_t slmp::LabelArrayWritePoint::unit_specification
 uint16_t slmp::LabelArrayWritePoint::array_data_length
 ```
 
-Number of elements
+Logical bit or byte count; must be non-zero
 
 #### `data`
 
@@ -3007,7 +3041,7 @@ Data to write
 size_t slmp::LabelArrayWritePoint::data_bytes
 ```
 
-Byte length of data
+Exact padded wire length
 
 ### Struct `slmp::LabelRandomReadResult`
 
@@ -3039,7 +3073,7 @@ Reserved byte
 uint16_t slmp::LabelRandomReadResult::result_length
 ```
 
-Byte length of data
+Positive, even byte length of data
 
 #### `data`
 
@@ -3075,7 +3109,7 @@ Data to write
 uint16_t slmp::LabelRandomWritePoint::data_bytes
 ```
 
-Byte length of data
+Positive, even byte length
 
 ### Struct `slmp::ExtDeviceSpec`
 
@@ -3480,22 +3514,22 @@ LongTimerResult* slmp::SlmpClient::AsyncContext::out
 struct slmp::SlmpClient::AsyncContext slmp::SlmpClient::AsyncContext::readLongTimer
 ```
 
-#### `capacity`
+#### `requested_count`
 
 ```cpp
-size_t slmp::SlmpClient::AsyncContext::capacity
-```
-
-#### `count`
-
-```cpp
-size_t slmp::SlmpClient::AsyncContext::count
+size_t slmp::SlmpClient::AsyncContext::requested_count
 ```
 
 #### `out`
 
 ```cpp
 LabelArrayReadResult* slmp::SlmpClient::AsyncContext::out
+```
+
+#### `capacity`
+
+```cpp
+size_t slmp::SlmpClient::AsyncContext::capacity
 ```
 
 #### `out_count`

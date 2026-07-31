@@ -17,10 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### BREAKING
+
+- Library: Array label lengths now use the SLMP bit/byte logical-length contract and two-byte wire padding. Zero logical lengths, non-exact array write buffers, and zero or odd random-label write buffers are rejected before transport.
+- Library: Requests that exceed the 16-bit SLMP data-length field or the transport's complete-frame ceiling are rejected before send and 4E serial allocation. Every `ITransport` implementation must now declare its complete-frame ceiling through `maximumRequestFrameSize()`; the supplied Arduino UDP adapter reports the IPv4 datagram ceiling.
+
 ### Changed
 
 - Docs: PlatformIO installation examples no longer pin a library release and therefore install the latest available package.
 - Docs: README documentation links now include the shared Performance and Choosing a Language pages, and package registry metadata was expanded for discoverability. No functional change.
+
+### Fixed
+
+- Library: Array label reads now accept the documented six-bit/two-byte response shape and reject count, unit, logical-length, truncation, and trailing-data mismatches. Random label reads reject zero or odd result lengths while preserving unknown data type IDs and spare values.
+- Library: Enforced command-payload limits of 65,529 bytes for stream transports, 65,492 bytes for Arduino UDP 3E, and 65,488 bytes for Arduino UDP 4E without truncation or automatic splitting.
+
+### Tests
+
+- Tests: Added host-side bit and byte boundary vectors, pre-transport validation checks, and malformed label-response coverage.
+- Tests: Added stream/UDP 3E/4E payload boundaries, frame/serial preservation on rejection, and aggregate limits for all four label request builders.
 
 ## [4.0.1] - 2026-07-29
 

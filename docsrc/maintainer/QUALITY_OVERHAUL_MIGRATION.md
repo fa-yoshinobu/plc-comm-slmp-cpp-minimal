@@ -227,6 +227,50 @@ Acceptance criteria:
 - [x] Documentation, migration notes, changelog, examples, and generated API reference agree with implementation.
 - [x] Final acceptance criteria verified and the item marked complete.
 
+## CPP-LABEL-001 — Deterministic label-command wire contract
+
+Scope: blocking and asynchronous array/random label read and write APIs.
+
+Target contract: implement `GOAL-SLMP-LABEL-001` from the workspace decision record. Unit `0` is a
+logical bit count padded per 16 bits, unit `1` is a logical byte count padded per two bytes, caller
+write buffers are exact and even, and response count/metadata/length/trailing data are validated.
+
+Compatibility impact: zero lengths, odd random-label data, unpadded array data, and malformed or
+uncorrelated responses that were previously tolerated now return `InvalidArgument` before transport
+or `ProtocolError` during response validation.
+
+Acceptance criteria:
+
+1. The shared bit and byte boundary vectors produce the approved padded wire lengths.
+2. Invalid caller data produces no transport write.
+3. Response count, array metadata, positive/even length, truncation, and full consumption are checked.
+4. Unknown data type IDs and random spare values remain observable.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added for every local acceptance criterion.
+- [x] Host, Arduino, socket integration, generated API, PlatformIO, and package checks passed.
+- [x] Codex self-review completed and accepted findings corrected.
+- [x] Live PLC verification is not required for deterministic arithmetic and injected response vectors.
+- [x] Documentation, migration note, changelog, and generated API reference agree.
+- [x] Final acceptance verified.
+
+Verification evidence:
+
+- The full `run_ci.bat --with-platformio` gate passed host tests, Arduino transport tests, eight
+  socket scenarios, generated API freshness, ESP32 builds, and all six PlatformIO Cppcheck
+  environments with zero medium/high defects.
+- Host/Arduino/socket/generated-API checks were rerun after the final test additions and passed.
+- `pio pkg pack`, the no-auto-publish guard, and `git diff --check` passed.
+
+Self-review disposition:
+
+- Accepted: retaining an asynchronous request-input pointer solely for response correlation would
+  add an avoidable lifetime hazard. Request metadata is instead staged in the caller-owned output
+  buffer, whose lifetime is already part of the asynchronous API contract.
+- Accepted: invalid request-unit and truncated item-header cases were missing from the first test
+  draft. Those cases were added and reverified.
+- No rejected, duplicate, or deferred finding changes this contract.
+
 ## Verification evidence
 
 - `run_ci.bat`: host compile, Arduino keepalive fail-closed tests, live-tool usage smoke, generated API check, unit tests, and five socket scenarios passed.
@@ -500,3 +544,55 @@ Acceptance criteria:
 - [x] No live-PLC check is required; deterministic timing and injected candidate frames are the direct evidence.
 - [x] Documentation, migration note, changelog, and generated API reference agree with the implementation.
 - [x] Final acceptance criteria verified and the item marked complete.
+
+## CPP-REQUEST-001 — Representable and transport-safe request payloads
+
+Scope: transport contract, request framing, and blocking/asynchronous Array/Random Label Read/Write.
+
+Target contract: implement `GOAL-SLMP-REQUEST-001` from the workspace decision record. Stream
+command payloads are limited to 65,529 bytes. The Arduino UDP adapter reports a 65,507-byte complete
+frame ceiling, producing 3E/4E payload limits of 65,492/65,488 bytes. Rejection precedes send,
+request-frame publication, and 4E serial allocation. Label aggregate length is preflighted before
+encoding into the caller-owned transmit buffer.
+
+Compatibility impact: oversized inputs now return `Error::InvalidArgument` deterministically.
+Every custom transport must implement `ITransport::maximumRequestFrameSize()` explicitly. Datagram
+transports return their complete-frame ceiling; stream transports return `static_cast<size_t>(-1)`
+while the SLMP field limit remains mandatory. Requests are never truncated or split automatically.
+
+Acceptance criteria:
+
+1. Reachable stream and UDP 3E/4E label boundary frames encode without data-length wrapping and UDP
+   frames are at most 65,507 bytes.
+2. Oversized rejection preserves the last request frame and the next 4E request still uses the
+   unconsumed serial.
+3. All four label request paths accept a 65,528-byte protocol payload and reject the next even
+   aggregate, including abbreviation, multiple-point, and write-data cases.
+4. `LabelRandomWritePoint::data_bytes` is already a `uint16_t`; values above 65,535 are
+   unrepresentable at the public C++ type boundary rather than narrowed by the encoder.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added for every locally reachable acceptance criterion.
+- [x] Host, Arduino, socket integration, generated API, PlatformIO, and package checks passed.
+- [x] Codex self-review completed and accepted findings corrected.
+- [x] Live PLC verification is not required for deterministic field/datagram arithmetic.
+- [x] Documentation, migration note, changelog, and generated API agree.
+- [x] Final acceptance verified.
+
+Verification evidence:
+
+- `run_ci.bat --with-platformio` passed host and Arduino tests, all eight socket scenarios,
+  generated-API freshness, both ESP32 builds, and all six PlatformIO static-analysis environments.
+- `pio pkg pack` packaged the current working tree successfully.
+- Canonical profile drift, the no-auto-publish guard, and `git diff --check` passed.
+
+Self-review disposition:
+
+- Accepted: a default unlimited `maximumRequestFrameSize()` let a custom datagram transport silently
+  bypass the transport ceiling. The method is now pure virtual; every stream or datagram transport
+  must declare its complete-frame contract, and all supplied/test implementations were updated.
+- Rejected: adding a new public arbitrary-payload command solely to exercise the odd 65,529-byte TCP
+  boundary would expand the runtime API without user value. The C++ API has only even-sized reachable
+  label payloads, so tests prove 65,528 and the next even overflow; common framing arithmetic still
+  enforces the 65,529-byte protocol ceiling.
+- No duplicate or deferred finding changes this contract.

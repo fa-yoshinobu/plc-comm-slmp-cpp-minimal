@@ -443,11 +443,14 @@ struct LabelName {
 /**
  * @struct LabelArrayReadPoint
  * @brief Single label read entry for @ref SlmpClient::readArrayLabels.
+ *
+ * Unit 0 is a logical bit count and occupies `ceil(length / 16) * 2` wire bytes.
+ * Unit 1 is a logical byte count and occupies `ceil(length / 2) * 2` wire bytes.
  */
 struct LabelArrayReadPoint {
     LabelName label;
-    uint8_t unit_specification;   ///< 0=word (2 bytes/element), 1=byte (1 byte/element)
-    uint16_t array_data_length;   ///< Number of elements
+    uint8_t unit_specification;   ///< 0=bit, 1=byte
+    uint16_t array_data_length;   ///< Logical bit or byte count; must be non-zero
 };
 
 /**
@@ -458,8 +461,8 @@ struct LabelArrayReadPoint {
  */
 struct LabelArrayReadResult {
     uint8_t dt_id;                ///< Data type identifier
-    uint8_t unit_specification;   ///< 0=word, 1=byte
-    uint16_t array_data_length;   ///< Number of elements
+    uint8_t unit_specification;   ///< 0=bit, 1=byte
+    uint16_t array_data_length;   ///< Logical bit or byte count
     const uint8_t* data;          ///< Pointer into rx_buffer (valid until next operation)
     size_t data_bytes;            ///< Byte length of data
 };
@@ -467,13 +470,16 @@ struct LabelArrayReadResult {
 /**
  * @struct LabelArrayWritePoint
  * @brief Single label write entry for @ref SlmpClient::writeArrayLabels.
+ *
+ * @p data_bytes must equal the padded two-byte wire length derived from
+ * @p unit_specification and @p array_data_length.
  */
 struct LabelArrayWritePoint {
     LabelName label;
-    uint8_t unit_specification;   ///< 0=word, 1=byte
-    uint16_t array_data_length;   ///< Number of elements
+    uint8_t unit_specification;   ///< 0=bit, 1=byte
+    uint16_t array_data_length;   ///< Logical bit or byte count; must be non-zero
     const uint8_t* data;          ///< Data to write
-    size_t data_bytes;            ///< Byte length of data
+    size_t data_bytes;            ///< Exact padded wire length
 };
 
 /**
@@ -485,7 +491,7 @@ struct LabelArrayWritePoint {
 struct LabelRandomReadResult {
     uint8_t dt_id;          ///< Data type identifier
     uint8_t spare;          ///< Reserved byte
-    uint16_t result_length; ///< Byte length of data
+    uint16_t result_length; ///< Positive, even byte length of data
     const uint8_t* data;    ///< Pointer into rx_buffer (valid until next operation)
 };
 
@@ -496,7 +502,7 @@ struct LabelRandomReadResult {
 struct LabelRandomWritePoint {
     LabelName label;
     const uint8_t* data;    ///< Data to write
-    uint16_t data_bytes;    ///< Byte length of data
+    uint16_t data_bytes;    ///< Positive, even byte length
 };
 
 /**
@@ -616,6 +622,15 @@ class ITransport {
     virtual void close() = 0;
     /** @brief Check connection status. */
     virtual bool connected() const = 0;
+    /**
+     * @brief Maximum complete request frame accepted by this transport.
+     *
+     * Stream transports return `static_cast<size_t>(-1)`. Datagram adapters
+     * return their complete datagram ceiling. Every custom transport must
+     * declare this explicitly so a datagram transport cannot silently bypass
+     * request-size validation.
+     */
+    virtual size_t maximumRequestFrameSize() const = 0;
     /** @brief Block until all data is written. */
     virtual bool writeAll(const uint8_t* data, size_t length) = 0;
     /** @brief Block until exact length is read. */
@@ -1305,6 +1320,9 @@ class SlmpClient {
      * @param out_count Receives the number of results written.
      * @param abbrevs Optional abbreviation label names (may be nullptr).
      * @param abbrev_count Number of abbreviation labels.
+     *
+     * Response count, unit, logical length, payload bounds, and trailing data
+     * are validated before success is returned.
      */
     Error readArrayLabels(
         const LabelArrayReadPoint* points, size_t point_count,
@@ -1319,7 +1337,10 @@ class SlmpClient {
         uint32_t now_ms
     );
 
-    /** @brief Write array labels to the PLC (command 0x141A). */
+    /**
+     * @brief Write array labels to the PLC (command 0x141A).
+     * @details Requires the exact padded two-byte wire length for every point.
+     */
     Error writeArrayLabels(
         const LabelArrayWritePoint* points, size_t point_count,
         const LabelName* abbrevs = nullptr, size_t abbrev_count = 0
@@ -1354,7 +1375,10 @@ class SlmpClient {
         uint32_t now_ms
     );
 
-    /** @brief Write random labels to the PLC (command 0x141B). */
+    /**
+     * @brief Write random labels to the PLC (command 0x141B).
+     * @details Every write buffer must have a positive, even byte length.
+     */
     Error writeRandomLabels(
         const LabelRandomWritePoint* points, size_t point_count,
         const LabelName* abbrevs = nullptr, size_t abbrev_count = 0
@@ -1426,8 +1450,18 @@ class SlmpClient {
                 size_t bit_block_count;
             } writeBlock;
             struct { LongTimerResult* out; uint16_t points; } readLongTimer;
-            struct { LabelArrayReadResult* out; size_t count; size_t capacity; size_t* out_count; } readArrayLabels;
-            struct { LabelRandomReadResult* out; size_t count; size_t capacity; size_t* out_count; } readRandomLabels;
+            struct {
+                size_t requested_count;
+                LabelArrayReadResult* out;
+                size_t capacity;
+                size_t* out_count;
+            } readArrayLabels;
+            struct {
+                size_t requested_count;
+                LabelRandomReadResult* out;
+                size_t capacity;
+                size_t* out_count;
+            } readRandomLabels;
         } data;
     };
 

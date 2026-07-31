@@ -1449,6 +1449,37 @@ inline size_t appendLabelName(const LabelName& name, uint8_t* out, size_t capaci
     return needed;
 }
 
+inline bool labelArrayDataBytes(uint8_t unit_specification, uint16_t array_data_length, size_t& data_bytes) {
+    if (unit_specification > 1U || array_data_length == 0U) return false;
+    data_bytes = unit_specification == 0U
+        ? ((static_cast<size_t>(array_data_length) + 15U) / 16U) * 2U
+        : ((static_cast<size_t>(array_data_length) + 1U) / 2U) * 2U;
+    return true;
+}
+
+constexpr size_t kMaxRequestPayloadLength = 0xFFFFU - 6U;
+
+inline bool addBoundedRequestPayloadLength(size_t& total, size_t addition, size_t maximum) {
+    if (total > maximum || addition > maximum - total) return false;
+    total += addition;
+    return true;
+}
+
+inline bool addLabelNamePayloadLength(size_t& total, const LabelName& name, size_t maximum) {
+    const size_t encoded_length = 2U + static_cast<size_t>(name.length) * 2U;
+    return addBoundedRequestPayloadLength(total, encoded_length, maximum);
+}
+
+inline size_t requestPayloadLimit(const ITransport& transport, FrameType frame_type) {
+    const size_t header_size = frame_type == FrameType::Frame4E ? 19U : 15U;
+    const size_t frame_limit = transport.maximumRequestFrameSize();
+    if (frame_limit <= header_size) return 0U;
+    const size_t transport_payload_limit = frame_limit - header_size;
+    return transport_payload_limit < kMaxRequestPayloadLength
+        ? transport_payload_limit
+        : kMaxRequestPayloadLength;
+}
+
 /**
  * @internal
  * @brief Encode an ExtDeviceSpec into a buffer using the appropriate encoder.
@@ -1725,20 +1756,20 @@ Error SlmpClient::startAsync(
         setError(Error::Busy);
         return last_error_;
     }
-    if (!transport_.connected()) {
-        setError(Error::NotConnected);
-        return last_error_;
-    }
     if (!isSpecifiedPlcProfile(plc_profile_)) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
 
-    if (payload_length > 0xFFFFU - 6U) {
+    if (payload_length > requestPayloadLimit(transport_, frame_type_)) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
     size_t request_header_size = (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
+    if (!transport_.connected()) {
+        setError(Error::NotConnected);
+        return last_error_;
+    }
     if (tx_capacity_ < request_header_size + payload_length) {
         setError(Error::BufferTooSmall);
         return last_error_;
@@ -2364,6 +2395,7 @@ void SlmpClient::completeAsync() {
             break;
         }
         case AsyncContext::Type::ReadArrayLabels: {
+            size_t requested_count = async_ctx_.data.readArrayLabels.requested_count;
             LabelArrayReadResult* out = async_ctx_.data.readArrayLabels.out;
             size_t capacity = async_ctx_.data.readArrayLabels.capacity;
             size_t* out_count = async_ctx_.data.readArrayLabels.out_count;
@@ -2372,8 +2404,8 @@ void SlmpClient::completeAsync() {
                 return;
             }
             uint16_t count = readLe16(response_data);
-            if (count > capacity) {
-                setError(Error::BufferTooSmall);
+            if (count != requested_count || count > capacity) {
+                setError(Error::ProtocolError);
                 return;
             }
             size_t offset = 2U;
@@ -2382,22 +2414,35 @@ void SlmpClient::completeAsync() {
                     setError(Error::ProtocolError);
                     return;
                 }
-                out[i].dt_id = response_data[offset];
-                out[i].unit_specification = response_data[offset + 1U];
-                out[i].array_data_length = readLe16(response_data + offset + 2U);
+                const uint8_t dt_id = response_data[offset];
+                const uint8_t unit_specification = response_data[offset + 1U];
+                const uint16_t array_data_length = readLe16(response_data + offset + 2U);
                 offset += 4U;
-                size_t data_bytes = (out[i].unit_specification == 0)
-                    ? static_cast<size_t>(out[i].array_data_length) * 2U
-                    : static_cast<size_t>(out[i].array_data_length);
+                if (unit_specification != out[i].unit_specification ||
+                    array_data_length != out[i].array_data_length) {
+                    setError(Error::ProtocolError);
+                    return;
+                }
+                size_t data_bytes = 0U;
+                if (!labelArrayDataBytes(unit_specification, array_data_length, data_bytes)) {
+                    setError(Error::ProtocolError);
+                    return;
+                }
                 if (offset + data_bytes > response_length) {
                     setError(Error::ProtocolError);
                     return;
                 }
+                out[i].dt_id = dt_id;
+                out[i].unit_specification = unit_specification;
+                out[i].array_data_length = array_data_length;
                 out[i].data = response_data + offset;
                 out[i].data_bytes = data_bytes;
                 offset += data_bytes;
             }
-            async_ctx_.data.readArrayLabels.count = count;
+            if (offset != response_length) {
+                setError(Error::ProtocolError);
+                return;
+            }
             if (out_count != nullptr) *out_count = count;
             break;
         }
@@ -2410,8 +2455,8 @@ void SlmpClient::completeAsync() {
                 return;
             }
             uint16_t count = readLe16(response_data);
-            if (count > capacity) {
-                setError(Error::BufferTooSmall);
+            if (count != async_ctx_.data.readRandomLabels.requested_count || count > capacity) {
+                setError(Error::ProtocolError);
                 return;
             }
             size_t offset = 2U;
@@ -2424,6 +2469,10 @@ void SlmpClient::completeAsync() {
                 out[i].spare = response_data[offset + 1U];
                 out[i].result_length = readLe16(response_data + offset + 2U);
                 offset += 4U;
+                if (out[i].result_length == 0U || (out[i].result_length % 2U) != 0U) {
+                    setError(Error::ProtocolError);
+                    return;
+                }
                 if (offset + out[i].result_length > response_length) {
                     setError(Error::ProtocolError);
                     return;
@@ -2431,7 +2480,10 @@ void SlmpClient::completeAsync() {
                 out[i].data = response_data + offset;
                 offset += out[i].result_length;
             }
-            async_ctx_.data.readRandomLabels.count = count;
+            if (offset != response_length) {
+                setError(Error::ProtocolError);
+                return;
+            }
             if (out_count != nullptr) *out_count = count;
             break;
         }
@@ -3568,6 +3620,21 @@ Error SlmpClient::beginReadArrayLabels(
             return last_error_;
         }
     }
+    const size_t payload_limit = requestPayloadLimit(transport_, frame_type_);
+    size_t bounded_length = 4U;
+    for (size_t i = 0U; i < abbrev_count; ++i) {
+        if (!addLabelNamePayloadLength(bounded_length, abbrevs[i], payload_limit)) {
+            setError(Error::InvalidArgument);
+            return last_error_;
+        }
+    }
+    for (size_t i = 0U; i < point_count; ++i) {
+        if (!addLabelNamePayloadLength(bounded_length, points[i].label, payload_limit) ||
+            !addBoundedRequestPayloadLength(bounded_length, 4U, payload_limit)) {
+            setError(Error::InvalidArgument);
+            return last_error_;
+        }
+    }
     // Encode payload into tx_buffer
     size_t offset = 0;
     if (tx_capacity_ < 4U) { setError(Error::BufferTooSmall); return last_error_; }
@@ -3587,10 +3654,18 @@ Error SlmpClient::beginReadArrayLabels(
         tx_buffer_[offset++] = 0x00;
         writeLe16(tx_buffer_ + offset, points[i].array_data_length); offset += 2U;
     }
+    async_ctx_.data.readArrayLabels.requested_count = point_count;
     async_ctx_.data.readArrayLabels.out = out;
     async_ctx_.data.readArrayLabels.capacity = out_capacity;
-    async_ctx_.data.readArrayLabels.count = 0;
     async_ctx_.data.readArrayLabels.out_count = out_count;
+    if (out_count != nullptr) *out_count = 0U;
+    for (size_t i = 0U; i < point_count; ++i) {
+        out[i].dt_id = 0U;
+        out[i].unit_specification = points[i].unit_specification;
+        out[i].array_data_length = points[i].array_data_length;
+        out[i].data = nullptr;
+        out[i].data_bytes = 0U;
+    }
     return startAsync(AsyncContext::Type::ReadArrayLabels, offset, now_ms);
 }
 
@@ -3617,12 +3692,30 @@ Error SlmpClient::beginWriteArrayLabels(
         return last_error_;
     }
     for (size_t i = 0; i < point_count; ++i) {
-        const size_t expected_bytes = points[i].unit_specification == 0U
-            ? static_cast<size_t>(points[i].array_data_length) * 2U
-            : static_cast<size_t>(points[i].array_data_length);
-        if (!hasValidAbbreviationReferences(points[i].label, abbrev_count) || points[i].unit_specification > 1U ||
-            points[i].array_data_length == 0U || points[i].data == nullptr ||
+        size_t expected_bytes = 0U;
+        const bool valid_shape = labelArrayDataBytes(
+            points[i].unit_specification,
+            points[i].array_data_length,
+            expected_bytes
+        );
+        if (!hasValidAbbreviationReferences(points[i].label, abbrev_count) || !valid_shape || points[i].data == nullptr ||
             points[i].data_bytes != expected_bytes) {
+            setError(Error::InvalidArgument);
+            return last_error_;
+        }
+    }
+    const size_t payload_limit = requestPayloadLimit(transport_, frame_type_);
+    size_t bounded_length = 4U;
+    for (size_t i = 0U; i < abbrev_count; ++i) {
+        if (!addLabelNamePayloadLength(bounded_length, abbrevs[i], payload_limit)) {
+            setError(Error::InvalidArgument);
+            return last_error_;
+        }
+    }
+    for (size_t i = 0U; i < point_count; ++i) {
+        if (!addLabelNamePayloadLength(bounded_length, points[i].label, payload_limit) ||
+            !addBoundedRequestPayloadLength(bounded_length, 4U, payload_limit) ||
+            !addBoundedRequestPayloadLength(bounded_length, points[i].data_bytes, payload_limit)) {
             setError(Error::InvalidArgument);
             return last_error_;
         }
@@ -3678,6 +3771,20 @@ Error SlmpClient::beginReadRandomLabels(
             return last_error_;
         }
     }
+    const size_t payload_limit = requestPayloadLimit(transport_, frame_type_);
+    size_t bounded_length = 4U;
+    for (size_t i = 0U; i < abbrev_count; ++i) {
+        if (!addLabelNamePayloadLength(bounded_length, abbrevs[i], payload_limit)) {
+            setError(Error::InvalidArgument);
+            return last_error_;
+        }
+    }
+    for (size_t i = 0U; i < label_count; ++i) {
+        if (!addLabelNamePayloadLength(bounded_length, labels[i], payload_limit)) {
+            setError(Error::InvalidArgument);
+            return last_error_;
+        }
+    }
     size_t offset = 0;
     if (tx_capacity_ < 4U) { setError(Error::BufferTooSmall); return last_error_; }
     writeLe16(tx_buffer_ + offset, static_cast<uint16_t>(label_count)); offset += 2U;
@@ -3692,10 +3799,11 @@ Error SlmpClient::beginReadRandomLabels(
         if (w == 0) { setError(Error::BufferTooSmall); return last_error_; }
         offset += w;
     }
+    async_ctx_.data.readRandomLabels.requested_count = label_count;
     async_ctx_.data.readRandomLabels.out = out;
     async_ctx_.data.readRandomLabels.capacity = out_capacity;
-    async_ctx_.data.readRandomLabels.count = 0;
     async_ctx_.data.readRandomLabels.out_count = out_count;
+    if (out_count != nullptr) *out_count = 0U;
     return startAsync(AsyncContext::Type::ReadRandomLabels, offset, now_ms);
 }
 
@@ -3722,7 +3830,24 @@ Error SlmpClient::beginWriteRandomLabels(
         return last_error_;
     }
     for (size_t i = 0; i < point_count; ++i) {
-        if (!hasValidAbbreviationReferences(points[i].label, abbrev_count) || points[i].data == nullptr || points[i].data_bytes == 0U) {
+        if (!hasValidAbbreviationReferences(points[i].label, abbrev_count) || points[i].data == nullptr ||
+            points[i].data_bytes == 0U || (points[i].data_bytes % 2U) != 0U) {
+            setError(Error::InvalidArgument);
+            return last_error_;
+        }
+    }
+    const size_t payload_limit = requestPayloadLimit(transport_, frame_type_);
+    size_t bounded_length = 4U;
+    for (size_t i = 0U; i < abbrev_count; ++i) {
+        if (!addLabelNamePayloadLength(bounded_length, abbrevs[i], payload_limit)) {
+            setError(Error::InvalidArgument);
+            return last_error_;
+        }
+    }
+    for (size_t i = 0U; i < point_count; ++i) {
+        if (!addLabelNamePayloadLength(bounded_length, points[i].label, payload_limit) ||
+            !addBoundedRequestPayloadLength(bounded_length, 2U, payload_limit) ||
+            !addBoundedRequestPayloadLength(bounded_length, points[i].data_bytes, payload_limit)) {
             setError(Error::InvalidArgument);
             return last_error_;
         }

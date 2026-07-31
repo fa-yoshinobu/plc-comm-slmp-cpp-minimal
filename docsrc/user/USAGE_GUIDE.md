@@ -524,6 +524,31 @@ void loop() {
 | `.n` | One bit inside a word device, where `n` is hexadecimal `0` through `F`. | `D50.3` |
 
 Named addresses used with `readTyped(address)`, `readNamed`, `writeNamed`, and `Poller` must include the intended type, for example `D100:U` or `M1000:BIT`.
+
+## Label data lengths
+
+Array label `unit_specification` is `0` for a logical bit count and `1` for a
+logical byte count. Both forms occupy whole two-byte wire units: bit counts use
+`ceil(array_data_length / 16) * 2` bytes and byte counts use
+`ceil(array_data_length / 2) * 2` bytes. The logical length must be positive,
+and `writeArrayLabels` requires the exact padded `data_bytes`. Random label read
+and write lengths must also be positive and even. Read responses must match the
+requested count and, for array labels, each requested unit and logical length;
+malformed or trailing data returns `Error::ProtocolError`.
+
+## Request payload limits
+
+One SLMP request can carry at most 65,529 command-payload bytes over a stream transport. IPv4 UDP
+must also fit one complete datagram, so the Arduino UDP command-payload maximum is 65,492 bytes for
+3E and 65,488 bytes for 4E. Array and random label requests use even-sized payloads and therefore
+have a largest protocol-representable payload of 65,528 bytes before the lower UDP limit is applied.
+
+Oversized requests return `Error::InvalidArgument` before send, request-frame publication, or 4E
+serial allocation and are never truncated or split automatically. Every custom transport must
+implement `ITransport::maximumRequestFrameSize()`: datagram transports return their complete-frame
+ceiling, while stream transports return `static_cast<size_t>(-1)` because the SLMP field limit still
+applies.
+
 ## Traffic statistics
 
 Call `client.trafficStats()` for a `TrafficStats` client-lifetime snapshot containing

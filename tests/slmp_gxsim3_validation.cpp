@@ -73,6 +73,7 @@ public:
     }
     void close() override { closeSocket(socket_); socket_ = kInvalidSocket; connected_ = false; }
     bool connected() const override { return connected_; }
+    size_t maximumRequestFrameSize() const override { return static_cast<size_t>(-1); }
     bool writeAll(const uint8_t* data, size_t length) override {
         size_t sent = 0;
         while (sent < length) {

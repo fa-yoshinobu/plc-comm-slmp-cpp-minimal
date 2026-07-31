@@ -64,6 +64,7 @@ class NoopTransport final : public slmp::ITransport {
     bool connect(const char*, uint16_t) override { return false; }
     void close() override {}
     bool connected() const override { return false; }
+    size_t maximumRequestFrameSize() const override { return static_cast<size_t>(-1); }
     bool writeAll(const uint8_t*, size_t) override { return false; }
     bool readExact(uint8_t*, size_t, uint32_t) override { return false; }
     size_t write(const uint8_t*, size_t) override { return 0U; }

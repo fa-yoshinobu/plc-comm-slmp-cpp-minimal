@@ -200,6 +200,10 @@ class MockTransport : public slmp::ITransport {
         return connected_;
     }
 
+    size_t maximumRequestFrameSize() const override {
+        return maximum_request_frame_size_;
+    }
+
     bool writeAll(const uint8_t* data, size_t length) override {
         if (fail_next_write_) {
             fail_next_write_ = false;
@@ -296,6 +300,10 @@ class MockTransport : public slmp::ITransport {
         max_read_size_ = value;
     }
 
+    void setMaximumRequestFrameSize(size_t value) {
+        maximum_request_frame_size_ = value;
+    }
+
     const std::vector<uint8_t>& lastWrite() const {
         return last_write_;
     }
@@ -327,6 +335,7 @@ class MockTransport : public slmp::ITransport {
     bool fail_next_read_ = false;
     size_t max_write_size_ = static_cast<size_t>(-1);
     size_t max_read_size_ = static_cast<size_t>(-1);
+    size_t maximum_request_frame_size_ = static_cast<size_t>(-1);
 };
 
 struct DirectFunctionCase {
@@ -3733,6 +3742,271 @@ void testLabelAbbreviationContract() {
 
 }
 
+void testRequestAndLabelPayloadBoundaries() {
+    const slmp::TargetAddress target{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
+    static const uint16_t kA[] = {'A'};
+    const slmp::LabelName short_label{kA, 1U};
+
+    {
+        MockTransport transport;
+        std::vector<uint8_t> tx(65547U);
+        uint8_t rx[64] = {};
+        std::vector<uint16_t> chars(32759U, static_cast<uint16_t>('A'));
+        const slmp::LabelName label{chars.data(), static_cast<uint16_t>(chars.size())};
+        const slmp::LabelArrayReadPoint point{label, 1U, 1U};
+        slmp::LabelArrayReadResult result{};
+        size_t result_count = 0U;
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target, tx.data(), tx.size(), rx, sizeof(rx));
+        assert(plc.beginReadArrayLabels(&point, 1U, &result, 1U, &result_count, nullptr, 0U, 1000U) == slmp::Error::Ok);
+        assert(plc.lastRequestFrameLength() == 65547U);
+        assert(readLe16(plc.lastRequestFrame() + 11U) == 65534U);
+    }
+
+    {
+        MockTransport transport;
+        std::vector<uint8_t> tx(65547U);
+        uint8_t rx[64] = {};
+        std::vector<uint8_t> data(65516U);
+        const slmp::LabelArrayWritePoint point{short_label, 1U, 65516U, data.data(), data.size()};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target, tx.data(), tx.size(), rx, sizeof(rx));
+        assert(plc.beginWriteArrayLabels(&point, 1U, nullptr, 0U, 1000U) == slmp::Error::Ok);
+        assert(plc.lastRequestFrameLength() == 65547U);
+    }
+
+    {
+        MockTransport transport;
+        std::vector<uint8_t> tx(65547U);
+        uint8_t rx[64] = {};
+        std::vector<uint16_t> chars(32761U, static_cast<uint16_t>('A'));
+        const slmp::LabelName label{chars.data(), static_cast<uint16_t>(chars.size())};
+        slmp::LabelRandomReadResult result{};
+        size_t result_count = 0U;
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target, tx.data(), tx.size(), rx, sizeof(rx));
+        assert(plc.beginReadRandomLabels(&label, 1U, &result, 1U, &result_count, nullptr, 0U, 1000U) == slmp::Error::Ok);
+        assert(plc.lastRequestFrameLength() == 65547U);
+    }
+
+    {
+        MockTransport transport;
+        std::vector<uint8_t> tx(65547U);
+        uint8_t rx[64] = {};
+        std::vector<uint8_t> data(65518U);
+        const slmp::LabelRandomWritePoint point{short_label, data.data(), static_cast<uint16_t>(data.size())};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target, tx.data(), tx.size(), rx, sizeof(rx));
+        assert(plc.beginWriteRandomLabels(&point, 1U, nullptr, 0U, 1000U) == slmp::Error::Ok);
+        assert(plc.lastRequestFrameLength() == 65547U);
+    }
+
+    {
+        MockTransport transport;
+        std::vector<uint8_t> tx(65549U);
+        uint8_t rx[64] = {};
+        std::vector<uint8_t> oversized_data(65520U);
+        const slmp::LabelRandomWritePoint oversized{short_label, oversized_data.data(), static_cast<uint16_t>(oversized_data.size())};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target, tx.data(), tx.size(), rx, sizeof(rx));
+        assert(plc.beginWriteRandomLabels(&oversized, 1U, nullptr, 0U, 1000U) == slmp::Error::InvalidArgument);
+        assert(plc.lastRequestFrameLength() == 0U);
+        assert(transport.writeHistory().empty());
+        uint8_t small_data[2] = {};
+        const slmp::LabelRandomWritePoint small{short_label, small_data, sizeof(small_data)};
+        assert(plc.beginWriteRandomLabels(&small, 1U, nullptr, 0U, 1001U) == slmp::Error::Ok);
+        assert(readLe16(plc.lastRequestFrame() + 2U) == 0U);
+    }
+
+    for (const slmp::FrameType frame_type : {slmp::FrameType::Frame3E, slmp::FrameType::Frame4E}) {
+        MockTransport transport;
+        transport.setMaximumRequestFrameSize(65507U);
+        std::vector<uint8_t> tx(65509U);
+        uint8_t rx[64] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target, tx.data(), tx.size(), rx, sizeof(rx));
+        assert(plc.setManualProfile(slmp::PlcProfile::IqR, frame_type, slmp::CompatibilityMode::iQR) == slmp::Error::Ok);
+        const size_t payload_maximum = frame_type == slmp::FrameType::Frame4E ? 65488U : 65492U;
+        std::vector<uint8_t> exact_data(payload_maximum - 10U);
+        const slmp::LabelRandomWritePoint exact{short_label, exact_data.data(), static_cast<uint16_t>(exact_data.size())};
+        assert(plc.beginWriteRandomLabels(&exact, 1U, nullptr, 0U, 1000U) == slmp::Error::Ok);
+        assert(plc.lastRequestFrameLength() == 65507U);
+    }
+
+    {
+        MockTransport transport;
+        transport.setMaximumRequestFrameSize(65507U);
+        std::vector<uint8_t> tx(65509U);
+        uint8_t rx[64] = {};
+        std::vector<uint8_t> oversized_data(65480U);
+        const slmp::LabelRandomWritePoint oversized{short_label, oversized_data.data(), static_cast<uint16_t>(oversized_data.size())};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target, tx.data(), tx.size(), rx, sizeof(rx));
+        assert(plc.beginWriteRandomLabels(&oversized, 1U, nullptr, 0U, 1000U) == slmp::Error::InvalidArgument);
+        assert(plc.lastRequestFrameLength() == 0U);
+        uint8_t small_data[2] = {};
+        const slmp::LabelRandomWritePoint small{short_label, small_data, sizeof(small_data)};
+        assert(plc.beginWriteRandomLabels(&small, 1U, nullptr, 0U, 1001U) == slmp::Error::Ok);
+        assert(readLe16(plc.lastRequestFrame() + 2U) == 0U);
+    }
+
+    {
+        MockTransport transport;
+        std::vector<uint8_t> tx(65549U);
+        uint8_t rx[64] = {};
+        std::vector<uint16_t> abbreviation_chars(32761U, static_cast<uint16_t>('R'));
+        const slmp::LabelName abbreviation{abbreviation_chars.data(), static_cast<uint16_t>(abbreviation_chars.size())};
+        const slmp::LabelName labels[] = {short_label, short_label};
+        slmp::LabelRandomReadResult results[2] = {};
+        size_t result_count = 0U;
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target, tx.data(), tx.size(), rx, sizeof(rx));
+        assert(plc.beginReadRandomLabels(labels, 2U, results, 2U, &result_count, &abbreviation, 1U, 1000U) == slmp::Error::InvalidArgument);
+        assert(plc.lastRequestFrameLength() == 0U);
+    }
+
+}
+
+void testLabelWireContract() {
+    static const uint16_t kLabelChars[] = {'L', 'a', 'b', 'e', 'l'};
+    const slmp::LabelName label{kLabelChars, 5U};
+    struct LengthCase {
+        uint8_t unit;
+        uint16_t logical_length;
+        size_t wire_bytes;
+    };
+    const LengthCase cases[] = {
+        {0U, 1U, 2U},
+        {0U, 6U, 2U},
+        {0U, 16U, 2U},
+        {0U, 17U, 4U},
+        {0U, 32U, 4U},
+        {1U, 1U, 2U},
+        {1U, 2U, 2U},
+        {1U, 3U, 4U},
+        {1U, 4U, 4U},
+    };
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[1024] = {};
+        uint8_t rx_buffer[1024] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        slmp::LabelArrayReadPoint points[sizeof(cases) / sizeof(cases[0])] = {};
+        std::vector<uint8_t> payload;
+        appendLe16(payload, static_cast<uint16_t>(sizeof(cases) / sizeof(cases[0])));
+        for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            points[i] = slmp::LabelArrayReadPoint{label, cases[i].unit, cases[i].logical_length};
+            payload.push_back(0xFEU);
+            payload.push_back(cases[i].unit);
+            appendLe16(payload, cases[i].logical_length);
+            payload.insert(payload.end(), cases[i].wire_bytes, 0xA5U);
+        }
+        transport.queueResponse(makeResponse(makeGenericRequest(0x041AU, 0x0000U), 0x0000U, payload));
+        slmp::LabelArrayReadResult results[sizeof(cases) / sizeof(cases[0])] = {};
+        size_t result_count = 99U;
+        assert(plc.readArrayLabels(points, sizeof(cases) / sizeof(cases[0]), results, sizeof(cases) / sizeof(cases[0]), &result_count) == slmp::Error::Ok);
+        assert(result_count == sizeof(cases) / sizeof(cases[0]));
+        for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            assert(results[i].dt_id == 0xFEU);
+            assert(results[i].data_bytes == cases[i].wire_bytes);
+        }
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[1024] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        uint8_t data[sizeof(cases) / sizeof(cases[0])][4] = {};
+        slmp::LabelArrayWritePoint points[sizeof(cases) / sizeof(cases[0])] = {};
+        for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            points[i] = slmp::LabelArrayWritePoint{
+                label,
+                cases[i].unit,
+                cases[i].logical_length,
+                data[i],
+                cases[i].wire_bytes,
+            };
+        }
+        transport.queueResponse(makeResponse(makeGenericRequest(0x141AU, 0x0000U), 0x0000U, {}));
+        assert(plc.writeArrayLabels(points, sizeof(cases) / sizeof(cases[0])) == slmp::Error::Ok);
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[256] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        const uint8_t data[12] = {};
+        slmp::LabelArrayReadPoint zero_read{label, 0U, 0U};
+        slmp::LabelArrayReadResult read_result{};
+        size_t result_count = 99U;
+        assert(plc.readArrayLabels(&zero_read, 1U, &read_result, 1U, &result_count) == slmp::Error::InvalidArgument);
+        const slmp::LabelArrayReadPoint invalid_unit_read{label, 2U, 1U};
+        assert(plc.readArrayLabels(&invalid_unit_read, 1U, &read_result, 1U, &result_count) == slmp::Error::InvalidArgument);
+        const slmp::LabelArrayWritePoint invalid_unit_write{label, 2U, 1U, data, 2U};
+        const slmp::LabelArrayWritePoint wrong_bit{label, 0U, 6U, data, 12U};
+        const slmp::LabelArrayWritePoint wrong_byte{label, 1U, 3U, data, 3U};
+        assert(plc.writeArrayLabels(&invalid_unit_write, 1U) == slmp::Error::InvalidArgument);
+        assert(plc.writeArrayLabels(&wrong_bit, 1U) == slmp::Error::InvalidArgument);
+        assert(plc.writeArrayLabels(&wrong_byte, 1U) == slmp::Error::InvalidArgument);
+        const slmp::LabelRandomWritePoint empty{label, data, 0U};
+        const slmp::LabelRandomWritePoint odd{label, data, 3U};
+        assert(plc.writeRandomLabels(&empty, 1U) == slmp::Error::InvalidArgument);
+        assert(plc.writeRandomLabels(&odd, 1U) == slmp::Error::InvalidArgument);
+        assert(transport.lastWrite().empty());
+    }
+
+    const slmp::LabelArrayReadPoint requested{label, 0U, 6U};
+    const std::vector<std::vector<uint8_t> > malformed_array = {
+        {0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x02U, 0x06U, 0x00U, 0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x06U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x02U},
+        {0x01U, 0x00U, 0x01U, 0x01U, 0x06U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x05U, 0x00U, 0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x06U, 0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x06U, 0x00U, 0x00U, 0x00U, 0xFFU},
+    };
+    for (size_t i = 0U; i < malformed_array.size(); ++i) {
+        MockTransport transport;
+        uint8_t tx_buffer[256] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(makeGenericRequest(0x041AU, 0x0000U), 0x0000U, malformed_array[i]));
+        slmp::LabelArrayReadResult result{};
+        size_t result_count = 99U;
+        assert(plc.readArrayLabels(&requested, 1U, &result, 1U, &result_count) == slmp::Error::ProtocolError);
+        assert(result_count == 0U);
+    }
+
+    const std::vector<std::vector<uint8_t> > malformed_random = {
+        {0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x03U, 0x00U, 0x00U, 0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x02U, 0x00U, 0x00U},
+        {0x01U, 0x00U, 0x01U, 0x00U, 0x02U, 0x00U, 0x00U, 0x00U, 0xFFU},
+    };
+    for (size_t i = 0U; i < malformed_random.size(); ++i) {
+        MockTransport transport;
+        uint8_t tx_buffer[256] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(makeGenericRequest(0x041CU, 0x0000U), 0x0000U, malformed_random[i]));
+        slmp::LabelRandomReadResult result{};
+        size_t result_count = 99U;
+        assert(plc.readRandomLabels(&label, 1U, &result, 1U, &result_count) == slmp::Error::ProtocolError);
+        assert(result_count == 0U);
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[256] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(makeGenericRequest(0x041CU, 0x0000U), 0x0000U, {0x01U, 0x00U, 0xFEU, 0xFFU, 0x02U, 0x00U, 0x31U, 0x00U}));
+        slmp::LabelRandomReadResult result{};
+        size_t result_count = 0U;
+        assert(plc.readRandomLabels(&label, 1U, &result, 1U, &result_count) == slmp::Error::Ok);
+        assert(result.dt_id == 0xFEU);
+        assert(result.spare == 0xFFU);
+    }
+}
+
 void testExtendedLinkDirectLayoutSelection() {
     MockTransport transport;
     uint8_t tx_buffer[256] = {};
@@ -4498,6 +4772,8 @@ int main() {
     testTransportFailuresAndReconnectHelper();
     testOverhaulContractGuards();
     testLabelAbbreviationContract();
+    testRequestAndLabelPayloadBoundaries();
+    testLabelWireContract();
     testProtocolFailures();
     testResponseIdentityAndAbsoluteDeadline();
     testForeignResponseThenMalformedResponseInvalidatesSession();

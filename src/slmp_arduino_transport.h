@@ -82,6 +82,11 @@ class ArduinoClientTransport : public ITransport {
         return client_.connected() != 0;
     }
 
+    /** @brief TCP is stream-oriented; the SLMP data-length field is the limit. */
+    size_t maximumRequestFrameSize() const override {
+        return static_cast<size_t>(-1);
+    }
+
     /** @brief Block until all data is written to the stream. */
     bool writeAll(const uint8_t* data, size_t length) override {
         size_t written_total = 0;
@@ -204,6 +209,11 @@ class ArduinoUdpTransport : public ITransport {
     /** @brief True if the transport is initialized. */
     bool connected() const override {
         return connected_;
+    }
+
+    /** @brief IPv4 UDP maximum complete datagram payload. */
+    size_t maximumRequestFrameSize() const override {
+        return 65507U;
     }
 
     /** @brief Send a single UDP packet containing the frame. */
