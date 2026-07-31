@@ -272,6 +272,7 @@ static bool parseUnsignedNumber(const std::string& text, uint8_t radix, uint32_t
         else if (ch >= 'A' && ch <= 'F') digit = static_cast<uint8_t>(10U + (ch - 'A'));
         else if (ch >= 'a' && ch <= 'f') digit = static_cast<uint8_t>(10U + (ch - 'a'));
         if (digit == 0xFFU || digit >= radix) return false;
+        if (value > (0xFFFFFFFFUL - digit) / radix) return false;
         value = static_cast<uint32_t>(value * radix + digit);
     }
     out = value;
@@ -1183,31 +1184,88 @@ static void replaceDeviceRangePointCount(
         entry->upper_bound);
 }
 
-static bool canReadOneWord(SlmpClient& client, DeviceCode code, uint32_t number) {
-    uint16_t value = 0U;
-    return client.readWords({client.plcProfile(), code, number}, 1U, &value, 1U) == Error::Ok;
+struct RuntimeRangeProbePlan {
+    PlcProfile profile = PlcProfile::Unspecified;
+    PlcProfile address_profile = PlcProfile::Unspecified;
+    bool enabled = false;
+    bool probe_z15 = false;
+    uint32_t zr_upper_limit = 0U;
+};
+
+static Error compileRuntimeRangeProbePlan(PlcProfile profile, RuntimeRangeProbePlan& out) {
+    out = RuntimeRangeProbePlan{};
+    if (!isSpecifiedPlcProfile(profile)) return Error::InvalidArgument;
+    out.profile = profile;
+    out.address_profile = plcProfileDefaultsImpl(profile).address_profile;
+    out.enabled = usesRuntimeRangeProbe(profile);
+    out.probe_z15 = out.address_profile == PlcProfile::QCpu;
+    out.zr_upper_limit = kMaxRuntimeRangeProbeCount - 1U;
+    return Error::Ok;
 }
 
-static uint32_t resolveReadablePointCount(SlmpClient& client, DeviceCode code) {
-    if (!canReadOneWord(client, code, 0U)) return 0U;
+static Error canReadOneWord(
+    SlmpClient& client,
+    const RuntimeRangeProbePlan& plan,
+    DeviceCode code,
+    uint32_t number,
+    bool& readable
+) {
+    readable = false;
+    if (!plan.enabled || plan.profile != client.plcProfile() || number > plan.zr_upper_limit) {
+        return Error::InvalidArgument;
+    }
+    uint16_t value = 0U;
+    const Error error = client.readWords({plan.profile, code, number}, 1U, &value, 1U);
+    if (error == Error::Ok) {
+        readable = true;
+        return Error::Ok;
+    }
+    // An NG response is the expected negative result of this evidence probe.
+    // Local validation, timeout, transport, lifecycle, and protocol failures
+    // are aggregate failures and must not be converted into a smaller range.
+    if (error == Error::PlcError) return Error::Ok;
+    return error;
+}
 
-    const uint32_t upper_limit = kMaxRuntimeRangeProbeCount - 1U;
+static Error resolveReadablePointCount(
+    SlmpClient& client,
+    const RuntimeRangeProbePlan& plan,
+    DeviceCode code,
+    uint32_t& point_count
+) {
+    point_count = 0U;
+    bool readable = false;
+    Error error = canReadOneWord(client, plan, code, 0U, readable);
+    if (error != Error::Ok) return error;
+    if (!readable) return Error::Ok;
+
+    const uint32_t upper_limit = plan.zr_upper_limit;
     uint32_t low = 0U;
     uint32_t high = 1U;
-    while (high < upper_limit && canReadOneWord(client, code, high)) {
+    while (high < upper_limit) {
+        error = canReadOneWord(client, plan, code, high, readable);
+        if (error != Error::Ok) return error;
+        if (!readable) break;
         low = high;
         high = std::min(upper_limit, (high * 2U) + 1U);
     }
 
-    if (high == upper_limit && canReadOneWord(client, code, high)) {
-        return kMaxRuntimeRangeProbeCount;
+    if (high == upper_limit) {
+        error = canReadOneWord(client, plan, code, high, readable);
+        if (error != Error::Ok) return error;
+        if (readable) {
+            point_count = kMaxRuntimeRangeProbeCount;
+            return Error::Ok;
+        }
     }
 
     uint32_t left = low + 1U;
     uint32_t right = high - 1U;
     while (left <= right) {
         const uint32_t mid = left + ((right - left) / 2U);
-        if (canReadOneWord(client, code, mid)) {
+        error = canReadOneWord(client, plan, code, mid, readable);
+        if (error != Error::Ok) return error;
+        if (readable) {
             low = mid;
             left = mid + 1U;
         } else {
@@ -1216,22 +1274,33 @@ static uint32_t resolveReadablePointCount(SlmpClient& client, DeviceCode code) {
         }
     }
 
-    return low + 1U;
+    point_count = low + 1U;
+    return Error::Ok;
 }
 
-static void resolveRuntimeRangeLimits(SlmpClient& client, PlcProfile profile, DeviceRangeCatalog& catalog) {
-    if (!usesRuntimeRangeProbe(profile)) return;
-    const PlcProfile address_profile = plcProfileDefaultsImpl(profile).address_profile;
+static Error resolveRuntimeRangeLimits(
+    SlmpClient& client,
+    const RuntimeRangeProbePlan& plan,
+    DeviceRangeCatalog& catalog
+) {
+    if (!plan.enabled) return Error::Ok;
 
-    if (address_profile == PlcProfile::QCpu) {
+    if (plan.probe_z15) {
+        bool z15_readable = false;
+        const Error z_error = canReadOneWord(
+            client, plan, DeviceCode::Z, 15U, z15_readable);
+        if (z_error != Error::Ok) return z_error;
         replaceDeviceRangePointCount(
             catalog,
             "Z",
-            canReadOneWord(client, DeviceCode::Z, 15U) ? 16U : 10U,
+            z15_readable ? 16U : 10U,
             "QCPU Z register count is selected by probing Z15.");
     }
 
-    const uint32_t zr_count = resolveReadablePointCount(client, DeviceCode::ZR);
+    uint32_t zr_count = 0U;
+    const Error zr_error = resolveReadablePointCount(
+        client, plan, DeviceCode::ZR, zr_count);
+    if (zr_error != Error::Ok) return zr_error;
     replaceDeviceRangePointCount(
         catalog,
         "ZR",
@@ -1242,6 +1311,7 @@ static void resolveRuntimeRangeLimits(SlmpClient& client, PlcProfile profile, De
         "R",
         std::min(zr_count, uint32_t{32768U}),
         "R register count follows the probed ZR count and is capped at R32767.");
+    return Error::Ok;
 }
 
 }  // namespace
@@ -1372,8 +1442,21 @@ const char* deviceRangeProfileLabel(PlcProfile profile) {
 }
 
 Error readDeviceRangeCatalogForPlcProfile(SlmpClient& client, PlcProfile profile, DeviceRangeCatalog& out) {
+    if (client.isBusy()) return Error::Busy;
+    if (profile != client.plcProfile()) return Error::InvalidArgument;
     const DeviceRangeProfileSpec* range_profile = findDeviceRangeProfile(profile);
     if (range_profile == nullptr) return Error::InvalidArgument;
+
+    RuntimeRangeProbePlan probe_plan;
+    const Error plan_error = compileRuntimeRangeProbePlan(profile, probe_plan);
+    if (plan_error != Error::Ok) return plan_error;
+    // Validate the complete fixed catalog declaration before the first send.
+    // The adaptive ZR decision tree is bounded by the prevalidated plan.
+    for (size_t row_index = 0; row_index < countOf(kDeviceRangeRows); ++row_index) {
+        if (findDeviceRangeRule(*range_profile, kDeviceRangeRows[row_index].item) == nullptr) {
+            return Error::InvalidArgument;
+        }
+    }
 
     std::vector<uint16_t> registers(range_profile->register_count);
     const Error read_error = client.readWords(
@@ -1383,12 +1466,12 @@ Error readDeviceRangeCatalogForPlcProfile(SlmpClient& client, PlcProfile profile
         registers.size());
     if (read_error != Error::Ok) return read_error;
 
-    out.model = deviceRangeProfileLabelImpl(profile);
-    out.model_code = 0U;
-    out.has_model_code = false;
-    out.plc_profile = profile;
-    out.entries.clear();
-    out.entries.reserve(40U);
+    DeviceRangeCatalog candidate;
+    candidate.model = deviceRangeProfileLabelImpl(profile);
+    candidate.model_code = 0U;
+    candidate.has_model_code = false;
+    candidate.plc_profile = profile;
+    candidate.entries.reserve(40U);
 
     for (size_t row_index = 0; row_index < countOf(kDeviceRangeRows); ++row_index) {
         const DeviceRangeRowSpec& row = kDeviceRangeRows[row_index];
@@ -1425,11 +1508,13 @@ Error readDeviceRangeCatalogForPlcProfile(SlmpClient& client, PlcProfile profile
             entry.address_range = formatDeviceRangeAddress(device.name, entry.notation, has_upper_bound, upper_bound);
             entry.source = rule->value.source != nullptr ? rule->value.source : "";
             entry.notes = rule->value.notes != nullptr ? rule->value.notes : "";
-            out.entries.push_back(entry);
+            candidate.entries.push_back(entry);
         }
     }
 
-    resolveRuntimeRangeLimits(client, profile, out);
+    const Error probe_error = resolveRuntimeRangeLimits(client, probe_plan, candidate);
+    if (probe_error != Error::Ok) return probe_error;
+    out = std::move(candidate);
     return Error::Ok;
 }
 
@@ -1580,6 +1665,7 @@ Error normalizeAddress(const char* address, PlcProfile family, char* out, size_t
 }
 
 Error readTyped(SlmpClient& client, const char* device, const char* dtype, Value& out) {
+    if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
     const Error err = clientPlcProfile(client, family);
     if (err != Error::Ok) return err;
@@ -1659,6 +1745,7 @@ static Error readTypedImpl(SlmpClient& client, const PlcProfile* family, const c
 }
 
 Error readTyped(SlmpClient& client, const char* address, Value& out) {
+    if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
     const Error err = clientPlcProfile(client, family);
     if (err != Error::Ok) return err;
@@ -1674,6 +1761,7 @@ static Error readTypedImpl(SlmpClient& client, const PlcProfile* family, const c
 }
 
 Error writeBitInWord(SlmpClient& client, const char* device, int bit_index, bool value) {
+    if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
     const Error err = clientPlcProfile(client, family);
     if (err != Error::Ok) return err;
@@ -1697,6 +1785,7 @@ static Error writeBitInWordImpl(SlmpClient& client, const PlcProfile* family, co
 }
 
 Error writeTyped(SlmpClient& client, const char* device, const char* dtype, const Value& value) {
+    if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
     const Error err = clientPlcProfile(client, family);
     if (err != Error::Ok) return err;
@@ -1732,6 +1821,7 @@ static Error writeTypedImpl(SlmpClient& client, const PlcProfile* family, const 
 }
 
 Error writeTyped(SlmpClient& client, const char* address, const Value& value) {
+    if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
     const Error err = clientPlcProfile(client, family);
     if (err != Error::Ok) return err;
@@ -1836,6 +1926,7 @@ Error compileReadPlan(const std::vector<std::string>& addresses, PlcProfile fami
 }
 
 Error readNamed(SlmpClient& client, const std::vector<std::string>& addresses, Snapshot& out) {
+    if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
     Error err = clientPlcProfile(client, family);
     if (err != Error::Ok) return err;
@@ -1846,6 +1937,7 @@ Error readNamed(SlmpClient& client, const std::vector<std::string>& addresses, S
 }
 
 Error readNamed(SlmpClient& client, const ReadPlan& plan, Snapshot& out) {
+    if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
     const Error profile_error = clientPlcProfile(client, family);
     if (profile_error != Error::Ok) return profile_error;
@@ -1914,6 +2006,7 @@ Error readNamed(SlmpClient& client, const ReadPlan& plan, Snapshot& out) {
 }
 
 Error writeNamed(SlmpClient& client, const Snapshot& updates) {
+    if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
     const Error profile_error = clientPlcProfile(client, family);
     if (profile_error != Error::Ok) return profile_error;

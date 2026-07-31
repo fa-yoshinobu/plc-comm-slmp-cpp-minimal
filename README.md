@@ -6,6 +6,8 @@
 
 C++ library for MELSEC SLMP (Binary 3E/4E) PLC communication on ESP32/RP2040-class boards using Arduino-compatible cores or PlatformIO.
 
+The library requires strict ISO C++17. GNU language extensions and C++20 syntax are not part of the supported contract. CMake consumers receive `CXX_STANDARD 17`, `CXX_STANDARD_REQUIRED ON`, and `CXX_EXTENSIONS OFF`; PlatformIO metadata selects `-std=c++17` after removing conflicting standard flags.
+
 ## PLC Comm Family
 
 This library is part of the plc-comm family. See the [package matrix](https://fa-yoshinobu.github.io/plc-comm-docs-site/package-matrix/) for protocol, language, registry, and install-command mapping.

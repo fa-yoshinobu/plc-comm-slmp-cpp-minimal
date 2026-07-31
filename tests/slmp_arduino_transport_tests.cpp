@@ -12,9 +12,14 @@ namespace {
 
 class FakeClient final : public Client {
   public:
-    int connect(const char*, uint16_t) override {
+    int connect(IPAddress, uint16_t) override {
+        ++connect_calls_;
         connected_ = connect_result_ == 1;
         return connect_result_;
+    }
+    int connect(const char*, uint16_t) override {
+        ++hostname_connect_calls_;
+        return 0;
     }
     void stop() override {
         stopped_ = true;
@@ -26,6 +31,8 @@ class FakeClient final : public Client {
     int available() override { return 0; }
 
     int connect_result_ = 1;
+    size_t connect_calls_ = 0U;
+    size_t hostname_connect_calls_ = 0U;
     bool connected_ = false;
     bool stopped_ = false;
     int read_result_ = 0;
@@ -155,7 +162,15 @@ int main() {
     {
         FakeClient client;
         slmp::ArduinoClientTransport transport(client, acceptKeepAlive);
+        assert(!transport.connect("::1", 1025U));
+        assert(!transport.connect("[::1]", 1025U));
+        assert(!transport.connect("::ffff:192.0.2.1", 1025U));
+        assert(!transport.connect("plc.local", 1025U));
+        assert(client.connect_calls_ == 0U);
+        assert(client.hostname_connect_calls_ == 0U);
         assert(transport.connect("192.0.2.1", 1025U));
+        assert(client.connect_calls_ == 1U);
+        assert(client.hostname_connect_calls_ == 0U);
         assert(g_idle_seconds == 30U);
         assert(client.connected_);
         assert(!client.stopped_);
@@ -180,6 +195,10 @@ int main() {
         FakeUdp second_udp;
         slmp::ArduinoUdpTransport first(first_udp);
         slmp::ArduinoUdpTransport second(second_udp);
+
+        assert(!first.connect("::1", 1035U));
+        assert(!first.connect("[::1]", 1035U));
+        assert(!first.connect("::ffff:192.0.2.10", 1035U));
 
         assert(first.connect("192.0.2.10", 1035U));
         assert(second.connect("192.0.2.11", 1035U));

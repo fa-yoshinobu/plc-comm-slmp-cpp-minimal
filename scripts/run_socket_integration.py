@@ -128,6 +128,7 @@ def main() -> int:
     build_cmd = [
         args.compiler,
         "-std=c++17",
+        "-pedantic-errors",
         "-Wall",
         "-Wextra",
         "-Isrc",

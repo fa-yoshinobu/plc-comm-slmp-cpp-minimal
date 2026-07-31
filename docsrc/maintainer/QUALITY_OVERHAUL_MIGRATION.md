@@ -120,6 +120,291 @@ Acceptance criteria:
 3. Offline plans retain their profile and `readNamed(client, plan, ...)` rejects a mismatch before transport.
 4. Host, Arduino, socket-integration, example, and generated-API gates pass.
 
+## CPP-SERIAL-001 — Complete fixed-capacity preflight
+
+Scope: every synchronous/asynchronous SLMP request builder, 3E/4E framing,
+stream/UDP transport ceilings, response framing, label operations, monitor
+output, and caller-owned result storage.
+
+Target contract: before request encoding, 4E serial allocation, request-state
+publication, or transport activity, the client proves the effective minimum of
+the profile point limit, protocol field limit, transport complete-frame limit,
+TX capacity, RX capacity, and caller output capacity. SLMP Ethernet has no
+byte-stuffing expansion. RX reserves the larger of the maximum success data or
+the nine-byte PLC error-information area.
+
+Compatibility impact: buffers that could encode only a command payload but not
+the complete frame now fail with `BufferTooSmall`. `readRandomLabels` requires
+an explicit maximum encoded response-data bound, and `runMonitorCycle` requires
+independent word/DWord output capacities. Oversized operations are not split.
+
+Acceptance criteria:
+
+1. Exact 3E/4E complete-frame and maximum-response capacities are accepted;
+   one byte less is rejected before any frame, serial, state, output, or send
+   mutation.
+2. Every read reserves success data or the complete PLC error-information
+   shape, whichever is larger.
+3. Exact maximum profile point counts decode successfully when buffers fit;
+   one point beyond the profile/protocol limit returns `InvalidArgument` with
+   zero new requests.
+4. Variable label results cannot exceed the caller-declared response-data
+   bound, and all caller output capacities are checked independently.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Static, unit, socket integration, generated API, example, and package/build checks passed.
+- [x] Codex self-review completed against the approved contract and cross-language consistency requirements.
+- [x] Live PLC checks are not required; all capacity behavior is deterministic and transport-mocked.
+- [x] Documentation, migration notes, changelog, and generated API reference agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## CPP-SERIAL-002 — One absolute transaction deadline
+
+Scope: asynchronous core state machine, synchronous wrappers, partial TX/RX,
+3E/4E response framing and correlation, foreign-frame discard, response decode,
+timeout closure, and explicit connection behavior.
+
+Target contract: one monotonic deadline begins immediately before the first
+transport write attempt. It is never restarted by progress or an unrelated
+response and covers the request through complete decoding. Expiry closes the
+transport generation and never retries. Explicit `connect()` is outside a
+transaction; its blocking bound belongs to the selected `ITransport`, while
+`setTimeoutMs()` configures the SLMP transaction deadline.
+
+Compatibility impact: delay between `begin*` admission and the first
+`update()` no longer consumes the transaction budget. Trickle progress and
+foreign-response floods cannot extend the configured deadline, and timed-out
+connections cannot be reused without reconnecting.
+
+Acceptance criteria:
+
+1. A delayed first `update()` starts, rather than expires, the deadline.
+2. Zero/partial write, partial prefix/body read, and foreign frame progress do
+   not extend the deadline.
+3. Timeout closes the transport, performs no automatic retry, and leaves the
+   client idle for an explicit reconnect.
+4. State-changing operations that may have sent a byte retain Timeout as the
+   structured reason of `OutcomeUnknown`.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Static, unit, socket integration, generated API, example, and package/build checks passed.
+- [x] Codex self-review completed against the approved contract and cross-language consistency requirements.
+- [x] Live PLC checks are not required; deadline and closure behavior is deterministic and transport-mocked.
+- [x] Documentation, migration notes, changelog, and generated API reference agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## CPP-SERIAL-006 — Busy-first ownership and independent instances
+
+Scope: all low-level `begin*` operations, synchronous state-projection helpers,
+communicating high-level helpers, `connect()`, request/output state, and
+multiple `SlmpClient` instances.
+
+Target contract: an invocation against an active client returns `Busy` before
+argument parsing, request/output mutation, serial allocation, connection
+replacement, or transport activity. A client is not cross-thread safe;
+independent clients with independent transports and buffers progress
+independently.
+
+Compatibility impact: invalid arguments submitted while another request is
+active are not diagnosed until the active operation finishes. Applications
+must serialize each instance or allocate one complete instance per task.
+
+Acceptance criteria:
+
+1. Busy rejection preserves the active frame, serial, decode destination,
+   caller outputs, counters, transport, and eventual original result.
+2. High-level helpers return Busy before parsing and do not clear snapshots.
+3. `connect()` while busy returns false/Busy without transport connection or
+   close activity.
+4. Two independent clients can be active and complete without shared state.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Static, unit, socket integration, generated API, example, and package/build checks passed.
+- [x] Codex self-review completed against the approved contract and cross-language consistency requirements.
+- [x] Live PLC checks are not required; admission and ownership behavior is deterministic and transport-mocked.
+- [x] Documentation, migration notes, changelog, and generated API reference agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## CPP-ERROR-001 — Stable timeout and outcome classifications
+
+Scope: public `Error` values, `lastError()`, `lastOutcomeUnknownReason()`,
+transport retirement, synchronous/asynchronous results, and retry guidance.
+
+Target contract: Timeout, Closed, NotConnected, TransportError, ProtocolError,
+PlcError, Busy, and OutcomeUnknown are machine-readable and distinct. A read
+timeout remains Timeout. If a state-changing request may have sent a byte, a
+later timeout/close/transport/protocol failure returns OutcomeUnknown and
+retains the originating reason. No automatic resend occurs.
+
+Compatibility impact: callers must branch on enum values rather than messages,
+reconnect after transport retirement, and never automatically retry
+OutcomeUnknown.
+
+Acceptance criteria:
+
+1. All listed public conditions are pairwise distinguishable without message
+   matching.
+2. Pre-send timeout sends no bytes; a read timeout after send remains Timeout;
+   a possibly sent state change reports OutcomeUnknown with reason Timeout.
+3. Timeout/close retires the active transport generation and never resends.
+4. User documentation gives explicit safe-retry guidance and describes the
+   transport-owned explicit-connect bound.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Static, unit, socket integration, generated API, example, and package/build checks passed.
+- [x] Codex self-review completed against the approved contract and cross-language consistency requirements.
+- [x] Live PLC checks are not required; error classification is deterministic and transport-mocked.
+- [x] Documentation, migration notes, changelog, and generated API reference agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## CPP-AGGREGATE-001 — Single-request API boundary
+
+Scope: low-level reads/writes, block/random/label/monitor methods, high-level
+named operations, the device-range evidence aggregate, the explicit
+`writeBitInWord` and address-form `writeTyped(... .bit ...)` bit-in-word
+read-modify-write entries, and oversized plans.
+
+Target contract: low-level and named collection APIs emit exactly one request
+or reject before transport; they never split, retry, or expose a partial
+aggregate result. `readDeviceRangeCatalogForPlcProfile` is the one explicit
+read-only evidence aggregate: it prevalidates the complete profile/rule/bounded
+probe decision plan, owns one synchronous client turn, preserves declared row
+order, stops on the first non-PLC-NG error, and publishes no partial catalog.
+Its multiple live reads are explicitly non-atomic. `writeBitInWord` is a
+separately named, documented two-request read-modify-write helper rather than a
+collection splitter. Address-form `writeTyped` uses that same behavior only for
+`.bit` addresses. Both entry points are explicitly non-atomic and never retry
+automatically; ordinary typed writes remain single-request.
+
+Compatibility impact: callers needing several requests must issue, order, and
+account for them explicitly, including each operation's possible
+OutcomeUnknown result. Oversized named/ordinary collections are rejected.
+
+Acceptance criteria:
+
+1. Every low-level and named collection call emits at most one wire request.
+2. Invalid or oversized complete plans produce zero requests and do not expose
+   partial results.
+3. State-changing collections that cannot fit one request fail before
+   transport; no automatic write splitting exists.
+4. Documentation classifies `writeBitInWord` and address-form `writeTyped`
+   with `.bit` as explicit non-atomic reads followed by writes, while ordinary
+   typed writes remain single-request; neither is described as an aggregate
+   transaction.
+5. The device-range evidence aggregate prevalidates its complete bounded plan,
+   owns an uninterrupted supported-use client turn, preserves catalog row and
+   deterministic probe order, propagates intermediate timeout/transport/
+   protocol/lifecycle/local errors, and leaves caller output unchanged unless
+   all reads complete.
+
+- [x] Implementation completed in this repository; the one read-only evidence aggregate is explicit and all other collection APIs are single-request.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Static, unit, socket integration, generated API, example, and package/build checks passed.
+- [x] Codex self-review completed against the approved contract and cross-language consistency requirements.
+- [x] Live PLC checks are not required; request count and pre-send rejection are deterministic and transport-mocked.
+- [x] Documentation, migration notes, changelog, and generated API reference agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## CPP-DOC-001 — Generated high-level API coverage
+
+Scope: Doxygen XML ingestion, the generated `API_REFERENCE.md`, high-level
+public source comments, documentation freshness, and generator regression
+coverage.
+
+Target contract: the generated reference renders public members assigned to a
+Doxygen API group, including every public high-level free function. It clearly
+distinguishes one-request named and ordinary typed operations, the explicit
+read-only non-atomic device-range aggregate, and both public entries to the
+two-request non-atomic bit-in-word read-modify-write behavior.
+
+Compatibility impact: none. This corrects incomplete and ambiguous generated
+documentation without changing runtime behavior or the public C++ API.
+
+Acceptance criteria:
+
+1. Doxygen `group` compounds render as stable API-group sections instead of
+   being silently discarded.
+2. The generated reference contains `readNamed`, `writeNamed`, `readTyped`,
+   `writeTyped`, `writeBitInWord`, and
+   `readDeviceRangeCatalogForPlcProfile` with their public signatures.
+3. The generated descriptions classify request count, aggregation, atomicity,
+   retry, and partial-result behavior accurately for those entry points.
+4. A generator regression test fails if group rendering, required high-level
+   symbols, or the required contract classifications disappear.
+
+Self-review finding disposition: accepted. The generator filtered out
+Doxygen `group` compounds, and the high-level overview mentioned only the
+explicitly named `writeBitInWord` entry even though address-form `writeTyped`
+with `.bit` intentionally selects the same runtime read-modify-write path.
+
+Verification evidence (2026-08-01): the generator regression and freshness
+checks passed; the Doxygen/public-reference comparison found all 20 high-level
+function declarations from the 26-member `SLMP_HighLevel` group and no missing
+entry. Host/Arduino tests, socket integration, MSVC Release CMake/CTest,
+PlatformIO package inspection plus its native consumer build, worktree source
+archive reconstruction plus extracted-source validation, Python compilation,
+and `git diff --check` passed. Final diff review confirmed no runtime source or
+public signature change for this item.
+
+- [x] Implementation completed in this repository; runtime code is unchanged.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Relevant static, unit, integration, generated-document, build, package, and source checks passed.
+- [x] Codex self-review completed against the corrected generated public surface and cross-document consistency.
+- [x] Live PLC checks are not required; this is deterministic documentation-generation behavior with no runtime change.
+- [x] Source comments, user documentation, migration notes, and changelog agree with the target contract.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## CPP-DOC-002 — Packed bit-block write documentation
+
+Scope: `DeviceBlockWrite`, `slmp::dev::blockWrite`, generated API reference,
+and the existing block-write wire vector.
+
+Target contract: one `bit_blocks` point is one packed `uint16_t` containing the
+states of 16 consecutive bit devices. Every pattern from `0x0000` through
+`0xFFFF` is valid and is serialized little-endian without normalization. This
+wire-level block API remains distinct from direct and random bit-write APIs,
+which accept one C++ `bool` value per device.
+
+Compatibility impact: none. The implementation already writes every bit-block
+element unchanged; this removes a generated documentation restriction that
+incorrectly described each packed element as limited to `0` or `1`.
+
+Acceptance criteria:
+
+1. Public source comments and generated API documentation define a bit-block
+   element as one packed 16-device point with the full `uint16_t` pattern range.
+2. Documentation distinguishes packed block elements from one-`bool`-per-device
+   direct and random writes and contains no `0`/`1`-only instruction for block
+   elements.
+3. The API-generator regression checks both the required packed-word wording
+   and removal of the incorrect restriction.
+4. The existing host block-write vector continues to encode the non-boolean
+   pattern `0x0005` unchanged as wire bytes `05 00`.
+
+Self-review finding disposition: accepted. The `blockWrite` Doxygen comment
+contradicted the approved packed-word contract, the actual encoder, the host
+wire vector, and the changelog.
+
+Verification evidence (2026-08-01): source review confirmed
+`beginWriteBlock` passes each `bit_blocks[i].values[j]` directly to
+little-endian `writeLe16`. The host suite passed its non-boolean `0x0005`
+bit-block vector and exact `05 00` payload comparison. API-generator tests and
+freshness, the complete host/Arduino/socket gate, PlatformIO package inspection
+and native consumer build, worktree source-archive reconstruction and
+extracted-source validation, and final whitespace review passed.
+
+- [x] Implementation completed in this repository; runtime code is unchanged.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Relevant block-write vector, host, generated-document, package, and source checks passed.
+- [x] Codex self-review completed against the approved packed bit-block contract.
+- [x] Live PLC checks are not required; the correction describes deterministic existing wire encoding.
+- [x] Source comments, generated API reference, maintainer record, and changelog agree with the target contract.
+- [x] Final acceptance criteria verified and the item marked complete.
+
 ## Claude finding remediation
 
 ### SLMP-C06 — Send-only RESET invalidates transport
@@ -596,3 +881,27 @@ Self-review disposition:
   label payloads, so tests prove 65,528 and the next even overflow; common framing arithmetic still
   enforces the 65,529-byte protocol ceiling.
 - No duplicate or deferred finding changes this contract.
+
+## Accepted artifact self-review finding — generated build output entered PlatformIO package
+
+Scope: `library.json`, `scripts/check_platformio_package_contents.py`, every
+public source/header, and all ecosystem examples.
+
+Target contract: the PlatformIO tarball contains only the consumer library,
+README/license/metadata, and supported examples. It must reject repository,
+maintainer, build/cache, release-output, and credential-like files. The gate
+must consume the actual tarball and fail if any public header/source or example
+is missing.
+
+Finding and correction: the previous manifest listed `build` without a
+recursive pattern and the previous guard did not forbid build output. After a
+local CMake/MSVC run, `pio pkg pack` therefore included the complete `build/`
+tree while the gate still passed. The finding was accepted. Recursive export
+patterns now exclude generated directories, and the package guard requires all
+seven public source/header files plus every maintained example, rejects the
+expanded forbidden set, extracts the tarball, and builds its native high-level
+example.
+
+Evidence: the hardened gate first failed on the contaminated artifact, then
+passed after the manifest correction with 23 consumer files and a successful
+native PlatformIO build. No registry publication was performed.

@@ -2,6 +2,7 @@
 
 This file is generated from Doxygen XML for the public C++ headers.
 Do not edit it manually; run `scripts/generate_api_reference.py` instead.
+The public API requires strict ISO C++17 without compiler extensions.
 
 ## Header Inputs
 
@@ -10,6 +11,705 @@ Do not edit it manually; run `scripts/generate_api_reference.py` instead.
 - `src/slmp_arduino_transport.h`
 - `src/slmp_error_codes.h`
 - `src/slmp_utility.h`
+
+## API Groups
+
+### API Group `SLMP_Core`
+
+Essential SLMP client and types.
+
+This is the low-level API surface. Use it when you want explicit DeviceAddress values, caller-owned buffers, and direct control over request scheduling and transport behavior.
+
+#### Enums
+
+#### `Error`
+
+Error codes returned by SLMP operations.
+
+| Value | Description |
+| --- | --- |
+| `Ok = 0` | Operation successful |
+| `InvalidArgument` | One or more arguments are invalid (e.g. nullptr or range error) |
+| `UnsupportedDevice` | The requested device code is not supported by this library or target PLC |
+| `BufferTooSmall` | Provided buffer capacity is insufficient for request or response |
+| `NotConnected` | Transport layer is not connected |
+| `Timeout` | The configured absolute transaction deadline expired |
+| `Closed` | The active operation was interrupted by local close() |
+| `TransportError` | A non-timeout transport I/O failure occurred |
+| `ProtocolError` | Malformed packet or protocol violation detected |
+| `PlcError` | PLC returned a non-zero end code (use SlmpClient::lastEndCode to get details) |
+| `ProfileFeatureBlocked` | Strict PLC profile guard blocked a feature before transport |
+| `Busy` | An asynchronous operation is already in progress |
+| `OutcomeUnknown` | A state-changing request may have reached the PLC, but confirmation failed |
+
+#### `ProfileFeatureKey`
+
+Capability feature keys used by the built-in Ethernet profile guard.
+
+| Value | Description |
+| --- | --- |
+| `TypeName` |  |
+| `Direct` |  |
+| `Random` |  |
+| `Block` |  |
+| `Monitor` |  |
+| `ExtModuleAccess` |  |
+| `ExtLinkDirect` |  |
+| `HgCpuBuffer` |  |
+| `LongDevicePath` |  |
+| `Lz32BitPath` |  |
+
+#### `FrameType`
+
+SLMP frame formats supported by the library.
+
+| Value | Description |
+| --- | --- |
+| `Frame3E` | Standard 3E frame (most common for Q/L/iQ-R) |
+| `Frame4E` | 4E frame (extended functionality, used for iQ-R specific features) |
+
+#### `CompatibilityMode`
+
+Subcommand selection for device access.
+
+Determines whether to use modern iQ-R extended subcommands or legacy Q/L subcommands.
+
+| Value | Description |
+| --- | --- |
+| `iQR` | Use subcommands 0x0002/0x0003 (iQ-R series extensions). Supports larger address ranges |
+| `Legacy` | Use subcommands 0x0000/0x0001 (Legacy Q/L series) |
+
+#### `PlcProfile`
+
+Canonical PLC profile used by the core client for profile-specific guards.
+
+| Value | Description |
+| --- | --- |
+| `Unspecified = 0` |  |
+| `IqF = 1` |  |
+| `IqR = 2` |  |
+| `IqRRj71En71 = 14` |  |
+| `IqL = 3` |  |
+| `MxF = 4` |  |
+| `MxR = 5` |  |
+| `MxRRj71En71 = 15` |  |
+| `QCpu = 6` |  |
+| `LCpu = 7` |  |
+| `QnU = 8` |  |
+| `QnUDV = 9` |  |
+| `QCpuQj71E71100 = 10` |  |
+| `LCpuLj71E71100 = 11` |  |
+| `QnUQj71E71100 = 12` |  |
+| `QnUDVQj71E71100 = 13` |  |
+
+### API Group `SLMP_Devices`
+
+Device codes and addressing helpers.
+
+#### Enums
+
+#### `DeviceCode`
+
+SLMP binary device codes (Subcommand dependent).
+
+| Value | Description |
+| --- | --- |
+| `SM = 0x0091` | Special Relay |
+| `SD = 0x00A9` | Special Register |
+| `X = 0x009C` | Input |
+| `Y = 0x009D` | Output |
+| `M = 0x0090` | Internal Relay |
+| `L = 0x0092` | Latch Relay |
+| `F = 0x0093` | Annunciator |
+| `V = 0x0094` | Edge Relay |
+| `B = 0x00A0` | Link Relay |
+| `S = 0x0098` | Step Relay |
+| `D = 0x00A8` | Data Register |
+| `W = 0x00B4` | Link Register |
+| `TS = 0x00C1` | Timer Contact |
+| `TC = 0x00C0` | Timer Coil |
+| `TN = 0x00C2` | Timer Current Value |
+| `LTS = 0x0051` | Long Timer Contact |
+| `LTC = 0x0050` | Long Timer Coil |
+| `LTN = 0x0052` | Long Timer Current Value |
+| `STS = 0x00C7` | Retentive Timer Contact |
+| `STC = 0x00C6` | Retentive Timer Coil |
+| `STN = 0x00C8` | Retentive Timer Current Value |
+| `LSTS = 0x0059` | Long Retentive Timer Contact |
+| `LSTC = 0x0058` | Long Retentive Timer Coil |
+| `LSTN = 0x005A` | Long Retentive Timer Current Value |
+| `CS = 0x00C4` | Counter Contact |
+| `CC = 0x00C3` | Counter Coil |
+| `CN = 0x00C5` | Counter Current Value |
+| `LCS = 0x0055` | Long Counter Contact |
+| `LCC = 0x0054` | Long Counter Coil |
+| `LCN = 0x0056` | Long Counter Current Value |
+| `SB = 0x00A1` | Link Special Relay |
+| `SW = 0x00B5` | Link Special Register |
+| `DX = 0x00A2` | Direct Input |
+| `DY = 0x00A3` | Direct Output |
+| `Z = 0x00CC` | Index Register |
+| `LZ = 0x0062` | Long Index Register |
+| `R = 0x00AF` | File Register |
+| `ZR = 0x00B0` | File Register (Continuous) |
+| `RD = 0x002C` | Refresh Data Register |
+| `G = 0x00AB` | Buffer Memory |
+| `HG = 0x002E` | Long Buffer Memory |
+
+### API Group `SLMP_HighLevel`
+
+User-facing helpers layered on top of slmp::SlmpClient.
+
+#### Aliases
+
+#### `Snapshot`
+
+```cpp
+using slmp::highlevel::Snapshot = std::vector<NamedValue>
+```
+
+Ordered list returned by readNamed and consumed by writeNamed.
+
+The order matches the caller-provided address order. This makes the structure convenient for result presentation and for one-request named writes. Word and DWord values may share one random-write request; bit values use one random-bit request. Mixed command families and bit-in-word read-modify-write addresses are rejected before transport.
+
+#### `PlcProfile`
+
+```cpp
+using slmp::highlevel::PlcProfile = ::slmp::PlcProfile
+```
+
+#### Enums
+
+#### `ValueType`
+
+Logical value kind used by the high-level facade.
+
+| Value | Description |
+| --- | --- |
+| `Bit` | One logical bit |
+| `U16` | Unsigned 16-bit integer |
+| `S16` | Signed 16-bit integer |
+| `U32` | Unsigned 32-bit integer |
+| `S32` | Signed 32-bit integer |
+| `Float32` | IEEE-754 float32 value |
+
+#### `BatchKind`
+
+Read-plan batching strategy for one named address.
+
+| Value | Description |
+| --- | --- |
+| `None` | Not eligible for the single-request named-read contract |
+| `Word` | Read through batched random word access |
+| `Dword` | Read through batched random dword access |
+| `BitInWord` | Read one bit from a batched word value |
+| `LongTimer` | Long-family route; rejected by the single-request named-read contract |
+
+#### `DeviceRangeCategory`
+
+Logical grouping for one device-range entry.
+
+| Value | Description |
+| --- | --- |
+| `Bit` |  |
+| `Word` |  |
+| `TimerCounter` |  |
+| `Index` |  |
+| `FileRegister` |  |
+
+#### `DeviceRangeNotation`
+
+Rendered public address numbering style for one PLC profile.
+
+| Value | Description |
+| --- | --- |
+| `Base10` |  |
+| `Base8` |  |
+| `Base16` |  |
+
+#### Functions
+
+#### `plcProfileCanonicalName`
+
+```cpp
+const char * slmp::highlevel::plcProfileCanonicalName(PlcProfile family)
+```
+
+Return the canonical lowercase profile name.
+
+family Selected PLC profile. Profile name such as melsec:iq-f.
+
+| Parameter | Description |
+| --- | --- |
+| `family` | Selected PLC profile. |
+
+Returns: Profile name such as melsec:iq-f.
+
+#### `parsePlcProfile`
+
+```cpp
+Error slmp::highlevel::parsePlcProfile(const char *text, PlcProfile &out_profile)
+```
+
+Parse one canonical profile name.
+
+text Canonical profile name such as melsec:iq-r. out_profile Receives the parsed profile. Error::Ok on success, or Error::InvalidArgument for null, unknown, or unspecified names.
+
+| Parameter | Description |
+| --- | --- |
+| `text` | Canonical profile name such as melsec:iq-r. |
+| `out_profile` | Receives the parsed profile. |
+
+Returns: Error::Ok on success, or Error::InvalidArgument for null, unknown, or unspecified names.
+
+#### `availablePlcProfiles`
+
+```cpp
+const PlcProfile * slmp::highlevel::availablePlcProfiles(size_t &count)
+```
+
+Return the connection-selectable built-in profiles.
+
+count Receives the number of entries in the returned array. Pointer to a stable, library-owned array. The array excludes Unspecified and the abstract melsec:qcpu base profile.
+
+| Parameter | Description |
+| --- | --- |
+| `count` | Receives the number of entries in the returned array. |
+
+Returns: Pointer to a stable, library-owned array. The array excludes Unspecified and the abstract melsec:qcpu base profile.
+
+#### `plcProfileDescriptors`
+
+```cpp
+const PlcProfileDescriptor * slmp::highlevel::plcProfileDescriptors(size_t &count)
+```
+
+Return all canonical profiles with display, connection, and base-profile metadata.
+
+count Receives the number of descriptors in the returned array. Pointer to a stable, library-owned descriptor array. The abstract melsec:qcpu entry is included with PlcProfileDescriptor::connectable set to false.
+
+| Parameter | Description |
+| --- | --- |
+| `count` | Receives the number of descriptors in the returned array. |
+
+Returns: Pointer to a stable, library-owned descriptor array. The abstract melsec:qcpu entry is included with PlcProfileDescriptor::connectable set to false.
+
+#### `plcProfileDisplayName`
+
+```cpp
+const char * slmp::highlevel::plcProfileDisplayName(PlcProfile family)
+```
+
+Return the canonical human-readable display name for a PLC profile.
+
+family Selected PLC profile. Profile display name such as MELSEC iQ-R (built-in).
+
+| Parameter | Description |
+| --- | --- |
+| `family` | Selected PLC profile. |
+
+Returns: Profile display name such as MELSEC iQ-R (built-in).
+
+#### `plcProfileDefaults`
+
+```cpp
+PlcProfileDefaults slmp::highlevel::plcProfileDefaults(PlcProfile family)
+```
+
+Resolve the fixed defaults for one PLC profile.
+
+family Selected PLC profile. Derived frame, compatibility mode, address profile, and range profile.
+
+| Parameter | Description |
+| --- | --- |
+| `family` | Selected PLC profile. |
+
+Returns: Derived frame, compatibility mode, address profile, and range profile.
+
+#### `deviceRangeProfileLabel`
+
+```cpp
+const char * slmp::highlevel::deviceRangeProfileLabel(PlcProfile profile)
+```
+
+Return the stable display label for one explicit device-range PLC profile.
+
+profile Selected PLC profile. Profile label text such as IQ-F.
+
+| Parameter | Description |
+| --- | --- |
+| `profile` | Selected PLC profile. |
+
+Returns: Profile label text such as IQ-F.
+
+#### `readDeviceRangeCatalogForPlcProfile`
+
+```cpp
+Error slmp::highlevel::readDeviceRangeCatalogForPlcProfile(SlmpClient &client, PlcProfile profile, DeviceRangeCatalog &out)
+```
+
+Read the configured device-range catalog for one explicit PLC profile.
+
+This helper reads the profile-specific SD block and formats entries such as points=1024 and range=X0000-X1777.
+
+QCPU, LCPU, QnU, and QnUDV also run direct read probes for runtime Z/ZR behavior after the SD block is loaded. This is an explicit read-only, non-atomic evidence aggregate. Its complete profile/rule/probe decision plan is validated before the first request, its synchronous calls own one uninterrupted client turn, and catalog entries retain their declared order. Expected PLC NG probe responses mean "not readable"; timeout, transport, protocol, lifecycle, or local-validation failures stop the aggregate and leave out unchanged.
+
+The explicit profile is an assertion about the connected client and must exactly equal SlmpClient::plcProfile, including unit-specific profile identity. A mismatch returns Error::InvalidArgument before transport. This helper does not call ReadTypeName.
+
+client Connected low-level client instance. profile Explicit PLC profile to use for the SD block mapping. out Receives the resolved device-range catalog. Error::Ok on complete success; otherwise the first error, with no partial catalog published through out.
+
+| Parameter | Description |
+| --- | --- |
+| `client` | Connected low-level client instance. |
+| `profile` | Explicit PLC profile to use for the SD block mapping. |
+| `out` | Receives the resolved device-range catalog. |
+
+Returns: Error::Ok on complete success; otherwise the first error, with no partial catalog published through out.
+
+#### `parseAddressSpec`
+
+```cpp
+Error slmp::highlevel::parseAddressSpec(const char *address, PlcProfile family, AddressSpec &out)
+```
+
+Parse a high-level address string.
+
+Accepted forms: - D100:U - D100:S - D200:D - D200:L - D200:F - D50.3 - M1000:BIT
+
+Dtype suffixes are interpreted as: - :BIT direct bit device - :U unsigned 16-bit - :S signed 16-bit - :D unsigned 32-bit - :L signed 32-bit - :F float32
+
+Addresses without an explicit suffix are rejected. Use .n notation for a bit inside a word device.
+
+address Address string to parse. family Explicit PLC profile used for string-device interpretation. out Parsed result. Error::Ok on success.
+
+| Parameter | Description |
+| --- | --- |
+| `address` | Address string to parse. |
+| `family` | Explicit PLC profile used for string-device interpretation. |
+| `out` | Parsed result. |
+
+Returns: Error::Ok on success.
+
+#### `formatAddressSpec`
+
+```cpp
+Error slmp::highlevel::formatAddressSpec(const AddressSpec &spec, PlcProfile family, char *out, size_t out_size)
+```
+
+Format one parsed high-level address into canonical uppercase text.
+
+The formatted result uses MELSEC numbering rules for the target device family and preserves explicit dtype suffixes when the address needs them to round-trip one logical value.
+
+Examples: - D100:U - D200:F - D50.A - X1A:BIT
+
+spec Parsed address specification to format. family Explicit PLC profile used for string-device formatting. out Caller-provided destination buffer. out_size Destination buffer size in bytes. Error::Ok on success.
+
+| Parameter | Description |
+| --- | --- |
+| `spec` | Parsed address specification to format. |
+| `family` | Explicit PLC profile used for string-device formatting. |
+| `out` | Caller-provided destination buffer. |
+| `out_size` | Destination buffer size in bytes. |
+
+Returns: Error::Ok on success.
+
+#### `normalizeAddress`
+
+```cpp
+Error slmp::highlevel::normalizeAddress(const char *address, PlcProfile family, char *out, size_t out_size)
+```
+
+Parse and immediately format one user-facing address into canonical text.
+
+This helper is useful when firmware accepts free-form user input and wants one normalized spelling for logging, caching, or configuration storage.
+
+Example: charnormalized[32]={}; slmp::highlevel::normalizeAddress("d200:f",slmp::PlcProfile::IqR,normalized,sizeof(normalized)); //normalized->"D200:F"
+
+address User-facing address string. family Explicit PLC profile used for string-device interpretation. out Caller-provided destination buffer. out_size Destination buffer size in bytes. Error::Ok on success.
+
+| Parameter | Description |
+| --- | --- |
+| `address` | User-facing address string. |
+| `family` | Explicit PLC profile used for string-device interpretation. |
+| `out` | Caller-provided destination buffer. |
+| `out_size` | Destination buffer size in bytes. |
+
+Returns: Error::Ok on success.
+
+#### `readTyped`
+
+```cpp
+Error slmp::highlevel::readTyped(SlmpClient &client, const char *device, const char *dtype, Value &out)
+```
+
+Read one logical value by device string and explicit dtype.
+
+Supported dtypes: BIT, U, S, D, L, F.
+
+D, L, and F consume two consecutive PLC words in little-endian order. BIT is intended for direct bit devices such as M1000; to access a bit inside a word device use the address-form overload with .bit notation.
+
+Example: plc.setPlcProfile(slmp::PlcProfile::IqR); slmp::highlevel::Valuevalue; slmp::highlevel::readTyped(plc,"D100","U",value);
+
+The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified. A valid call emits exactly one device-read request.
+
+client Connected low-level client instance. device Base device string such as D100. dtype Logical type name such as U or F. out Receives the decoded logical value. Error::Ok on success.
+
+| Parameter | Description |
+| --- | --- |
+| `client` | Connected low-level client instance. |
+| `device` | Base device string such as D100. |
+| `dtype` | Logical type name such as U or F. |
+| `out` | Receives the decoded logical value. |
+
+Returns: Error::Ok on success.
+
+#### `readTyped`
+
+```cpp
+Error slmp::highlevel::readTyped(SlmpClient &client, const char *address, Value &out)
+```
+
+Read one logical value using one address string such as D100:U or D200:F.
+
+This overload is the most convenient form for application code because the type is declared in the address string.
+
+Examples: - Z100:U - RD100:D - LTS10:BIT - D50.3
+
+client Connected low-level client instance. address High-level address string. out Receives the decoded logical value. Error::Ok on success. The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified. A valid call emits exactly one device-read request, including .bit reads.
+
+| Parameter | Description |
+| --- | --- |
+| `client` | Connected low-level client instance. |
+| `address` | High-level address string. |
+| `out` | Receives the decoded logical value. |
+
+Returns: Error::Ok on success.
+
+#### `writeTyped`
+
+```cpp
+Error slmp::highlevel::writeTyped(SlmpClient &client, const char *device, const char *dtype, const Value &value)
+```
+
+Write one logical value by device string and explicit dtype.
+
+Supported dtypes: BIT, U, S, D, L, F.
+
+For 32-bit values, the helper writes two consecutive PLC words in little-endian order. This helper does not implicitly mask or range-limit the payload beyond the target dtype conversion.
+
+client Connected low-level client instance. device Base device string such as D100. dtype Logical type name such as U or F. value Logical value to encode and write. Error::Ok on success. The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified. A valid call emits exactly one device-write request.
+
+| Parameter | Description |
+| --- | --- |
+| `client` | Connected low-level client instance. |
+| `device` | Base device string such as D100. |
+| `dtype` | Logical type name such as U or F. |
+| `value` | Logical value to encode and write. |
+
+Returns: Error::Ok on success.
+
+#### `writeTyped`
+
+```cpp
+Error slmp::highlevel::writeTyped(SlmpClient &client, const char *address, const Value &value)
+```
+
+Write one logical value using one address string such as D100:U, D200:F, or D50.3.
+
+This overload supports both direct bit devices and word-bit expressions. Ordinary typed addresses emit exactly one device-write request. When the address uses .bit, the helper instead performs the same two-request read-modify-write as writeBitInWord: first one word read, then one word write. That operation is not atomic with PLC logic or other controllers and neither request is retried automatically.
+
+client Connected low-level client instance. address High-level address string. value Logical value to encode and write. Error::Ok on success. The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified.
+
+| Parameter | Description |
+| --- | --- |
+| `client` | Connected low-level client instance. |
+| `address` | High-level address string. |
+| `value` | Logical value to encode and write. |
+
+Returns: Error::Ok on success.
+
+#### `writeBitInWord`
+
+```cpp
+Error slmp::highlevel::writeBitInWord(SlmpClient &client, const char *device, int bit_index, bool value)
+```
+
+Update one bit inside a word device using read-modify-write.
+
+Example: D50.3.
+
+The helper first reads the source word, updates one bit in memory, and then writes the modified word back to the PLC. This explicit two-request helper is not atomic with PLC logic or other controllers and does not retry either request automatically.
+
+client Connected low-level client instance. device Base word device string such as D50. bit_index Bit index within the word, 0..15. value Bit state to write. Error::Ok on success. The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified.
+
+| Parameter | Description |
+| --- | --- |
+| `client` | Connected low-level client instance. |
+| `device` | Base word device string such as D50. |
+| `bit_index` | Bit index within the word, 0..15. |
+| `value` | Bit state to write. |
+
+Returns: Error::Ok on success.
+
+#### `compileReadPlan`
+
+```cpp
+Error slmp::highlevel::compileReadPlan(const std::vector< std::string > &addresses, PlcProfile family, ReadPlan &out)
+```
+
+Compile a reusable mixed read plan.
+
+This separates address parsing from repeated polling. The resulting plan can be reused by readNamed or Poller.
+
+Batchable word and dword devices are deduplicated automatically, so requesting D100:U, D100:S, and D100.3 results in one word-device entry in the compiled plan.
+
+addresses Caller-provided high-level addresses. family Explicit PLC profile used to parse every address. out Receives the compiled plan. Error::Ok on success.
+
+| Parameter | Description |
+| --- | --- |
+| `addresses` | Caller-provided high-level addresses. |
+| `family` | Explicit PLC profile used to parse every address. |
+| `out` | Receives the compiled plan. |
+
+Returns: Error::Ok on success.
+
+#### `readNamed`
+
+```cpp
+Error slmp::highlevel::readNamed(SlmpClient &client, const std::vector< std::string > &addresses, Snapshot &out)
+```
+
+Read a mixed logical snapshot by address strings.
+
+Example: slmp::highlevel::Snapshotsnapshot; slmp::highlevel::readNamed(plc,{"SM400:BIT","D100:U","D200:F","D50.3"},snapshot);
+
+The helper emits exactly one random-read request. Expressions that cannot be represented by that request, and plans that exceed one-request limits, are rejected before transport rather than being read in multiple requests.
+
+client Connected low-level client instance. addresses Caller-provided address list. out Receives the logical values in caller order. Error::Ok on success. The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified.
+
+| Parameter | Description |
+| --- | --- |
+| `client` | Connected low-level client instance. |
+| `addresses` | Caller-provided address list. |
+| `out` | Receives the logical values in caller order. |
+
+Returns: Error::Ok on success.
+
+#### `readNamed`
+
+```cpp
+Error slmp::highlevel::readNamed(SlmpClient &client, const ReadPlan &plan, Snapshot &out)
+```
+
+Read a mixed logical snapshot using a previously compiled plan.
+
+This overload is the preferred fast path for repeated sampling because the parsing and batching decision has already been done by compileReadPlan.
+
+client Connected low-level client instance. plan Previously compiled read plan. out Receives the logical values in plan order. Error::Ok on success.
+
+| Parameter | Description |
+| --- | --- |
+| `client` | Connected low-level client instance. |
+| `plan` | Previously compiled read plan. |
+| `out` | Receives the logical values in plan order. |
+
+Returns: Error::Ok on success.
+
+#### `writeNamed`
+
+```cpp
+Error slmp::highlevel::writeNamed(SlmpClient &client, const Snapshot &updates)
+```
+
+Write a mixed logical snapshot.
+
+The complete collection is encoded as one random-write request. Word and DWord values may share that request; bit values use the random-bit command. Mixed command families and bit-in-word read-modify-write are rejected before transport.
+
+client Connected low-level client instance. updates Ordered address/value pairs to write. Error::Ok on success. The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified.
+
+| Parameter | Description |
+| --- | --- |
+| `client` | Connected low-level client instance. |
+| `updates` | Ordered address/value pairs to write. |
+
+Returns: Error::Ok on success.
+
+### API Group `SLMP_Transport`
+
+Abstraction for communication layers.
+
+#### Enums
+
+#### `CpuOperationStatus`
+
+Decoded CPU operation state from the lower 4 bits of SD203.
+
+| Value | Description |
+| --- | --- |
+| `Unknown = 0xFF` |  |
+| `Run = 0x00` |  |
+| `Stop = 0x02` |  |
+| `Pause = 0x03` |  |
+
+### API Group `SLMP_Utils`
+
+Helper functions for protocol management and debugging.
+
+#### Functions
+
+#### `errorString`
+
+```cpp
+const char * slmp::errorString(Error error)
+```
+
+Get descriptive string for Error code.
+
+#### `endCodeString`
+
+```cpp
+const char * slmp::endCodeString(uint16_t end_code)
+```
+
+Get a compact code-derived label for an SLMP end code (PLC error code).
+
+Get the stable code-derived key for an SLMP end code.
+
+Implemented in optional slmp_error_codes.cpp. Include/link that file only when end-code labels or category helpers are needed. The returned pointer refers to an internal rotating buffer. Copy the string or use formatEndCodeString() when the value must be retained long-term.
+
+The returned pointer refers to an internal rotating buffer. Copy the string or use formatEndCodeString() when the value must be retained long-term.
+
+#### `formatEndCodeString`
+
+```cpp
+char * slmp::formatEndCodeString(uint16_t end_code, char *buffer, size_t buffer_size)
+```
+
+Format a compact code-derived SLMP end-code label into caller-owned storage.
+
+Format the stable code-derived key for an SLMP end code.
+
+The buffer must have room for at least 19 bytes including the null terminator.
+
+The output buffer must have room for at least 19 bytes, including the null terminator for a string such as "slmp_end_code_c810". Returns buffer on success, or nullptr when the buffer is missing or too small.
+
+#### `isRemotePasswordEndCode`
+
+```cpp
+bool slmp::isRemotePasswordEndCode(uint16_t end_code)
+```
+
+Return true when an SLMP end code is related to remote password protection.
+
+Return true when the SLMP end code is related to remote password protection.
+
+#### `formatHexBytes`
+
+```cpp
+size_t slmp::formatHexBytes(const uint8_t *data, size_t length, char *out, size_t out_capacity)
+```
+
+Helper to format bytes as a hex string (e.g. "01 02 AB"). Used for logging.
 
 ## Namespaces
 
@@ -111,13 +811,13 @@ DeviceBlockWrite slmp::dev::blockWrite(DeviceAddress device, const uint16_t *val
 
 Create a contiguous block-write descriptor.
 
-device First device in the block. values Caller-owned word values in PLC order. points Number of points to write from values. Descriptor suitable for SlmpClient::writeBlock and related APIs. Bit-block writes also use word-sized values. Each element should be either 0 or 1 when targeting bit devices.
+device First device in the block. values Caller-owned 16-bit block-point values in PLC order. points Number of 16-bit block points to write from values. Descriptor suitable for SlmpClient::writeBlock and related APIs. For bit-block writes, each uint16_t element is one packed block point representing 16 consecutive bit devices. Every bit pattern from 0x0000 through 0xFFFF is valid and is serialized little-endian without boolean normalization. This differs from direct and random bit writes, which accept one bool value per device.
 
 | Parameter | Description |
 | --- | --- |
 | `device` | First device in the block. |
-| `values` | Caller-owned word values in PLC order. |
-| `points` | Number of points to write from values. |
+| `values` | Caller-owned 16-bit block-point values in PLC order. |
+| `points` | Number of 16-bit block points to write from values. |
 
 Returns: Descriptor suitable for SlmpClient::writeBlock and related APIs.
 
@@ -262,7 +962,7 @@ client Reference to an Arduino Client object (e.g., WiFiClient). keepalive_confi
 bool slmp::ArduinoClientTransport::connect(const char *host, uint16_t port) override
 ```
 
-Connect to PLC via TCP.
+Connect to a numeric IPv4 PLC address via TCP.
 
 #### `close`
 
@@ -367,7 +1067,7 @@ udp Reference to UDP object. local_port Local port to bind to (0 = request an ep
 bool slmp::ArduinoUdpTransport::connect(const char *host, uint16_t port) override
 ```
 
-Set a numeric remote IP address and begin listening on the local port.
+Set a numeric IPv4 remote address and begin listening on the local port.
 
 #### `close`
 
@@ -552,7 +1252,9 @@ virtual slmp::ITransport::~ITransport()=default
 virtual bool slmp::ITransport::connect(const char *host, uint16_t port)=0
 ```
 
-Connect to host.
+Connect to an IPv4 host.
+
+IPv6 is unsupported. Implementations may accept an IPv4 literal or a hostname, but hostname resolution must select IPv4 only and must never fall back to IPv6. This explicit operation is outside the SLMP transaction deadline; the implementation owns and documents its connection blocking bound.
 
 #### `close`
 
@@ -602,7 +1304,7 @@ Block until exact length is read.
 virtual size_t slmp::ITransport::write(const uint8_t *data, size_t length)=0
 ```
 
-Non-blocking write.
+Non-blocking write; must return promptly so the client can enforce its absolute deadline.
 
 #### `read`
 
@@ -610,7 +1312,7 @@ Non-blocking write.
 virtual size_t slmp::ITransport::read(uint8_t *data, size_t length)=0
 ```
 
-Non-blocking read.
+Non-blocking read; must return promptly so the client can enforce its absolute deadline.
 
 #### `available`
 
@@ -685,14 +1387,14 @@ bool slmp::SlmpClient::connect(const char *host, uint16_t port)
 
 Connect the configured transport to one PLC endpoint.
 
-host PLC IP address or hostname. port SLMP TCP or UDP port such as 1025. True when the underlying transport reports a successful connect. Call this once before using the synchronous helper API such as readWords, readOneDWord, or writeOneFloat32.
+host PLC IPv4 address or hostname resolved by the transport to IPv4 only. port SLMP TCP or UDP port such as 1025. True when the underlying transport reports a successful IPv4 connect. IPv6 literals are rejected before the transport is called. The transport owns any connection deadline; setTimeoutMs controls only an SLMP transaction after connection. An active client returns false and exposes Error::Busy through lastError. Call this once before using the synchronous helper API such as readWords, readOneDWord, or writeOneFloat32.
 
 | Parameter | Description |
 | --- | --- |
-| `host` | PLC IP address or hostname. |
+| `host` | PLC IPv4 address or hostname resolved by the transport to IPv4 only. |
 | `port` | SLMP TCP or UDP port such as 1025. |
 
-Returns: True when the underlying transport reports a successful connect.
+Returns: True when the underlying transport reports a successful IPv4 connect. IPv6 literals are rejected before the transport is called. The transport owns any connection deadline; setTimeoutMs controls only an SLMP transaction after connection. An active client returns false and exposes Error::Busy through lastError.
 
 #### `close`
 
@@ -821,6 +1523,16 @@ Error slmp::SlmpClient::lastError() const
 ```
 
 Get the error code from the last operation.
+
+#### `lastOutcomeUnknownReason`
+
+```cpp
+Error slmp::SlmpClient::lastOutcomeUnknownReason() const
+```
+
+Return the machine-readable cause retained for Error::OutcomeUnknown.
+
+Returns Error::Ok unless lastError is Error::OutcomeUnknown. An outcome-unknown result must never be retried automatically; inspect the affected PLC state first.
 
 #### `lastEndCode`
 
@@ -1217,12 +1929,21 @@ Register devices for monitoring using extended device specs (command 0x0801).
 #### `runMonitorCycle`
 
 ```cpp
-Error slmp::SlmpClient::runMonitorCycle(uint16_t *word_values, uint16_t word_count, uint32_t *dword_values, uint16_t dword_count)
+Error slmp::SlmpClient::runMonitorCycle(uint16_t *word_values, size_t word_value_capacity, uint16_t word_count, uint32_t *dword_values, size_t dword_value_capacity, uint16_t dword_count)
 ```
 
 Execute monitor cycle (command 0x0802).
 
-Returns values for the devices previously registered by registerMonitorDevices or registerMonitorDevicesExt. The combined count must be nonzero and within the active profile's monitor-registration limit.
+Returns values for the devices previously registered by registerMonitorDevices or registerMonitorDevicesExt. The combined count must be nonzero and within the active profile's monitor-registration limit. word_values Destination for registered word-device values. word_value_capacity Number of uint16_t elements available in word_values. word_count Expected registered word-device count. dword_values Destination for registered DWord-device values. dword_value_capacity Number of uint32_t elements available in dword_values. dword_count Expected registered DWord-device count.
+
+| Parameter | Description |
+| --- | --- |
+| `word_values` | Destination for registered word-device values. |
+| `word_value_capacity` | Number of uint16_t elements available in word_values. |
+| `word_count` | Expected registered word-device count. |
+| `dword_values` | Destination for registered DWord-device values. |
+| `dword_value_capacity` | Number of uint32_t elements available in dword_values. |
+| `dword_count` | Expected registered DWord-device count. |
 
 #### `readBlock`
 
@@ -1473,7 +2194,7 @@ Start async RegisterMonitorDevicesExt.
 #### `beginRunMonitorCycle`
 
 ```cpp
-Error slmp::SlmpClient::beginRunMonitorCycle(uint16_t *word_values, uint16_t word_count, uint32_t *dword_values, uint16_t dword_count, uint32_t now_ms)
+Error slmp::SlmpClient::beginRunMonitorCycle(uint16_t *word_values, size_t word_value_capacity, uint16_t word_count, uint32_t *dword_values, size_t dword_value_capacity, uint16_t dword_count, uint32_t now_ms)
 ```
 
 Start async RunMonitorCycle.
@@ -1969,12 +2690,12 @@ Start async writeArrayLabels.
 #### `readRandomLabels`
 
 ```cpp
-Error slmp::SlmpClient::readRandomLabels(const LabelName *labels, size_t label_count, LabelRandomReadResult *out, size_t out_capacity, size_t *out_count, const LabelName *abbrevs=nullptr, size_t abbrev_count=0)
+Error slmp::SlmpClient::readRandomLabels(const LabelName *labels, size_t label_count, LabelRandomReadResult *out, size_t out_capacity, size_t *out_count, size_t maximum_response_data_bytes, const LabelName *abbrevs=nullptr, size_t abbrev_count=0)
 ```
 
 Read random labels from the PLC (command 0x041C).
 
-labels Array of label names. label_count Number of labels. out Output buffer for results. out_capacity Capacity of out buffer. out_count Receives the number of results written. abbrevs Optional abbreviation labels. abbrev_count Number of abbreviation labels.
+labels Array of label names. label_count Number of labels. out Output buffer for results. out_capacity Capacity of out buffer. out_count Receives the number of results written. maximum_response_data_bytes Maximum encoded label-result data accepted for this request, including the result-count field and each result's length/type fields and value bytes. The client uses this bound to prove receive-buffer capacity before transmission. abbrevs Optional abbreviation labels. abbrev_count Number of abbreviation labels.
 
 | Parameter | Description |
 | --- | --- |
@@ -1983,13 +2704,14 @@ labels Array of label names. label_count Number of labels. out Output buffer for
 | `out` | Output buffer for results. |
 | `out_capacity` | Capacity of out buffer. |
 | `out_count` | Receives the number of results written. |
+| `maximum_response_data_bytes` | Maximum encoded label-result data accepted for this request, including the result-count field and each result's length/type fields and value bytes. The client uses this bound to prove receive-buffer capacity before transmission. |
 | `abbrevs` | Optional abbreviation labels. |
 | `abbrev_count` | Number of abbreviation labels. |
 
 #### `beginReadRandomLabels`
 
 ```cpp
-Error slmp::SlmpClient::beginReadRandomLabels(const LabelName *labels, size_t label_count, LabelRandomReadResult *out, size_t out_capacity, size_t *out_count, const LabelName *abbrevs, size_t abbrev_count, uint32_t now_ms)
+Error slmp::SlmpClient::beginReadRandomLabels(const LabelName *labels, size_t label_count, LabelRandomReadResult *out, size_t out_capacity, size_t *out_count, size_t maximum_response_data_bytes, const LabelName *abbrevs, size_t abbrev_count, uint32_t now_ms)
 ```
 
 Start async readRandomLabels.
@@ -2819,7 +3541,7 @@ Starting device address
 const uint16_t* slmp::DeviceBlockWrite::values
 ```
 
-Pointer to word values to write
+Pointer to 16-bit block-point values; bit blocks pack 16 devices per element
 
 #### `points`
 
@@ -2827,7 +3549,7 @@ Pointer to word values to write
 uint16_t slmp::DeviceBlockWrite::points
 ```
 
-Number of points to write
+Number of 16-bit block points to write
 
 ### Struct `slmp::dev::DecNo`
 
@@ -3333,6 +4055,7 @@ Lower 4-bit masked status code from SD203
 | `PasswordUnlock` |  |
 | `PasswordLock` |  |
 | `ReadLongTimer` | Reads LTN/LSTN words and decodes to LongTimerResult[] |
+| `ReadLongTimerStates` | Reads LTN/LSTN words and projects contact/coil states |
 | `ReadModuleBufWords` | Extended device read (module buffer), word subcommand (0x0080/0x0082) |
 | `WriteModuleBufWords` | Extended device write (module buffer), word subcommand (0x0080/0x0082) |
 | `ReadModuleBufBits` | Extended device read (module buffer), bit subcommand (0x0081/0x0083) |
@@ -3512,6 +4235,24 @@ LongTimerResult* slmp::SlmpClient::AsyncContext::out
 
 ```cpp
 struct slmp::SlmpClient::AsyncContext slmp::SlmpClient::AsyncContext::readLongTimer
+```
+
+#### `contacts`
+
+```cpp
+bool slmp::SlmpClient::AsyncContext::contacts
+```
+
+#### `out`
+
+```cpp
+bool* slmp::SlmpClient::AsyncContext::out
+```
+
+#### `readLongTimerStates`
+
+```cpp
+struct slmp::SlmpClient::AsyncContext slmp::SlmpClient::AsyncContext::readLongTimerStates
 ```
 
 #### `requested_count`

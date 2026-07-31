@@ -13,6 +13,16 @@
  * - add convenience only in this optional layer
  * - allow applications to start with string addresses and typed values
  * - keep it easy to drop back to the core API when tighter control is needed
+ * - keep named reads and writes to one request or reject before transport
+ * - reject Busy before parsing or modifying caller output
+ *
+ * Named helpers and ordinary typed reads/writes are single-request operations.
+ * The address-form `writeTyped` overload uses the same two-request,
+ * non-atomic read-modify-write as `writeBitInWord` when its address contains
+ * `.bit`; all of its other address forms remain single-request. The
+ * device-range catalog is a separately documented read-only evidence aggregate
+ * for profiles that require runtime range probes. No helper automatically
+ * splits a caller-supplied read or write collection.
  */
 
 #ifndef SLMP_HIGH_LEVEL_H
@@ -344,14 +354,23 @@ const char* deviceRangeProfileLabel(PlcProfile profile);
  *
  * `QCPU`, `LCPU`, `QnU`, and `QnUDV` also run direct read probes for runtime
  * `Z`/`ZR` behavior after the `SD` block is loaded.
+ * This is an explicit read-only, non-atomic evidence aggregate. Its complete
+ * profile/rule/probe decision plan is validated before the first request, its
+ * synchronous calls own one uninterrupted client turn, and catalog entries
+ * retain their declared order. Expected PLC NG probe responses mean "not
+ * readable"; timeout, transport, protocol, lifecycle, or local-validation
+ * failures stop the aggregate and leave @p out unchanged.
  *
- * The caller chooses the PLC profile explicitly. This helper does not call
- * `ReadTypeName`.
+ * The explicit profile is an assertion about the connected client and must
+ * exactly equal @ref SlmpClient::plcProfile, including unit-specific profile
+ * identity. A mismatch returns @ref Error::InvalidArgument before transport.
+ * This helper does not call `ReadTypeName`.
  *
  * @param client Connected low-level client instance.
  * @param profile Explicit PLC profile to use for the `SD` block mapping.
  * @param out Receives the resolved device-range catalog.
- * @return @ref Error::Ok on success.
+ * @return @ref Error::Ok on complete success; otherwise the first error, with
+ *         no partial catalog published through @p out.
  */
 Error readDeviceRangeCatalogForPlcProfile(SlmpClient& client, PlcProfile profile, DeviceRangeCatalog& out);
 
@@ -445,6 +464,7 @@ Error normalizeAddress(const char* address, PlcProfile family, char* out, size_t
  *
  * The operation derives its PLC profile from @p client and returns
  * @ref Error::InvalidArgument when the client profile is unspecified.
+ * A valid call emits exactly one device-read request.
  *
  * @param client Connected low-level client instance.
  * @param device Base device string such as `D100`.
@@ -473,6 +493,7 @@ Error readTyped(SlmpClient& client, const char* device, const char* dtype, Value
  *
  * The operation derives its PLC profile from @p client and returns
  * @ref Error::InvalidArgument when the client profile is unspecified.
+ * A valid call emits exactly one device-read request, including `.bit` reads.
  */
 Error readTyped(SlmpClient& client, const char* address, Value& out);
 
@@ -493,6 +514,7 @@ Error readTyped(SlmpClient& client, const char* address, Value& out);
  *
  * The operation derives its PLC profile from @p client and returns
  * @ref Error::InvalidArgument when the client profile is unspecified.
+ * A valid call emits exactly one device-write request.
  */
 Error writeTyped(SlmpClient& client, const char* device, const char* dtype, const Value& value);
 
@@ -500,8 +522,11 @@ Error writeTyped(SlmpClient& client, const char* device, const char* dtype, cons
  * @brief Write one logical value using one address string such as `D100:U`, `D200:F`, or `D50.3`.
  *
  * This overload supports both direct bit devices and word-bit expressions.
- * When the address uses `.bit`, the helper performs a read-modify-write of the
- * underlying word device.
+ * Ordinary typed addresses emit exactly one device-write request. When the
+ * address uses `.bit`, the helper instead performs the same two-request
+ * read-modify-write as `writeBitInWord`: first one word read, then one word
+ * write. That operation is not atomic with PLC logic or other controllers and
+ * neither request is retried automatically.
  *
  * @param client Connected low-level client instance.
  * @param address High-level address string.
@@ -519,7 +544,9 @@ Error writeTyped(SlmpClient& client, const char* address, const Value& value);
  * Example: `D50.3`.
  *
  * The helper first reads the source word, updates one bit in memory, and then
- * writes the modified word back to the PLC.
+ * writes the modified word back to the PLC. This explicit two-request helper
+ * is not atomic with PLC logic or other controllers and does not retry either
+ * request automatically.
  *
  * @param client Connected low-level client instance.
  * @param device Base word device string such as `D50`.

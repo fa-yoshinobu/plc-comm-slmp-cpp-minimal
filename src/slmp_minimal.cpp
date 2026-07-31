@@ -5,7 +5,6 @@
 
 #include "slmp_minimal.h"
 
-#include <new>
 #include <string.h>
 
 #ifdef ARDUINO
@@ -32,16 +31,6 @@ namespace slmp {
  */
 static uint32_t getTimeMs() {
     return millis();
-}
-
-static bool isAligned(const void* pointer, size_t alignment) {
-    return (reinterpret_cast<uintptr_t>(pointer) % alignment) == 0U;
-}
-
-static void initializeLongTimerResults(LongTimerResult* results, int points) {
-    for (int i = 0; i < points; ++i) {
-        ::new (static_cast<void*>(results + i)) LongTimerResult{};
-    }
 }
 
 namespace {
@@ -97,6 +86,8 @@ constexpr size_t kResponsePrefixSize4E = 13;
 
 constexpr size_t kRequestHeaderSize3E = 15;
 constexpr size_t kResponsePrefixSize3E = 9;
+constexpr size_t kMaximumResponseDataLength = 0xFFFFU - 2U;
+constexpr size_t kMaximumPlcErrorInformationLength = 9U;
 
 inline bool isSpecifiedPlcProfile(PlcProfile profile) {
     switch (profile) {
@@ -604,6 +595,33 @@ inline size_t packedBitBytes(size_t bit_count) {
     return (bit_count + 1U) / 2U;
 }
 
+static bool isIpv6Literal(const char* host) {
+    return host != nullptr && ::strchr(host, ':') != nullptr;
+}
+
+inline Error decodePackedBitsExact(
+    const uint8_t* response_data,
+    size_t response_length,
+    uint16_t points,
+    bool* values
+) {
+    const size_t expected_bytes = packedBitBytes(points);
+    if (response_length != expected_bytes) return Error::ProtocolError;
+
+    size_t bit_index = 0U;
+    for (size_t i = 0U; i < expected_bytes && bit_index < points; ++i) {
+        const uint8_t high = static_cast<uint8_t>((response_data[i] >> 4U) & 0x0FU);
+        if (high > 1U) return Error::ProtocolError;
+        values[bit_index++] = high == 1U;
+        if (bit_index < points) {
+            const uint8_t low = static_cast<uint8_t>(response_data[i] & 0x0FU);
+            if (low > 1U) return Error::ProtocolError;
+            values[bit_index++] = low == 1U;
+        }
+    }
+    return Error::Ok;
+}
+
 inline size_t randomReadLikeLimit(CompatibilityMode mode, bool extended = false) {
     return (extended || mode == CompatibilityMode::iQR) ? 96U : 192U;
 }
@@ -740,10 +758,40 @@ inline Error validateExtendUnitWordLength(size_t word_length) {
     return (word_length >= 1U && word_length <= kDirectWordPointLimit) ? Error::Ok : Error::InvalidArgument;
 }
 
+inline bool isDefinedDeviceCode(DeviceCode code) {
+    switch (code) {
+        case DeviceCode::SM: case DeviceCode::SD: case DeviceCode::X: case DeviceCode::Y:
+        case DeviceCode::M: case DeviceCode::L: case DeviceCode::F: case DeviceCode::V:
+        case DeviceCode::B: case DeviceCode::S: case DeviceCode::D: case DeviceCode::W:
+        case DeviceCode::TS: case DeviceCode::TC: case DeviceCode::TN:
+        case DeviceCode::LTS: case DeviceCode::LTC: case DeviceCode::LTN:
+        case DeviceCode::STS: case DeviceCode::STC: case DeviceCode::STN:
+        case DeviceCode::LSTS: case DeviceCode::LSTC: case DeviceCode::LSTN:
+        case DeviceCode::CS: case DeviceCode::CC: case DeviceCode::CN:
+        case DeviceCode::LCS: case DeviceCode::LCC: case DeviceCode::LCN:
+        case DeviceCode::SB: case DeviceCode::SW: case DeviceCode::DX: case DeviceCode::DY:
+        case DeviceCode::Z: case DeviceCode::LZ: case DeviceCode::R: case DeviceCode::ZR:
+        case DeviceCode::RD: case DeviceCode::G: case DeviceCode::HG:
+            return true;
+    }
+    return false;
+}
+
+inline Error validateDeviceIdentity(const DeviceAddress& device, PlcProfile profile) {
+    if (device.profile() != profile || profile == PlcProfile::Unspecified) {
+        return Error::InvalidArgument;
+    }
+    if (!isDefinedDeviceCode(device.code())) {
+        return Error::UnsupportedDevice;
+    }
+    return Error::Ok;
+}
+
 inline size_t encodeDeviceSpec(const DeviceAddress& device, CompatibilityMode mode, uint8_t* out, size_t capacity) {
     // PROFILE_RANGE_NOT_A_TRANSPORT_GUARD: PLC profile device ranges are
     // application metadata, not transport pre-send limits. Validate only
     // syntax/device support and the selected wire representation width here.
+    if (!isDefinedDeviceCode(device.code())) return 0;
     if (mode == CompatibilityMode::Legacy) {
         if (device.number() > 0xFFFFFFUL) return 0;
         if (capacity < 4) return 0;
@@ -859,7 +907,8 @@ inline bool isLongTimerDeviceSupportedForProfile(PlcProfile profile) {
 }
 
 inline Error validateDirectWordReadDevice(const DeviceAddress& device, uint16_t points, PlcProfile profile) {
-    if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    const Error identity_error = validateDeviceIdentity(device, profile);
+    if (identity_error != Error::Ok) return identity_error;
     if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code())) {
         return Error::UnsupportedDevice;
@@ -874,7 +923,8 @@ inline Error validateDirectWordReadDevice(const DeviceAddress& device, uint16_t 
 }
 
 inline Error validateDirectBitReadDevice(const DeviceAddress& device, PlcProfile profile) {
-    if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    const Error identity_error = validateDeviceIdentity(device, profile);
+    if (identity_error != Error::Ok) return identity_error;
     if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isLongTimerStateReadOnlyDevice(device.code())) {
         return Error::UnsupportedDevice;
@@ -883,7 +933,8 @@ inline Error validateDirectBitReadDevice(const DeviceAddress& device, PlcProfile
 }
 
 inline Error validateDirectBitWriteDevice(const DeviceAddress& device, PlcProfile profile) {
-    if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    const Error identity_error = validateDeviceIdentity(device, profile);
+    if (identity_error != Error::Ok) return identity_error;
     if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) || isLongFamilyStateWriteDevice(device.code())) {
         return Error::UnsupportedDevice;
@@ -892,7 +943,8 @@ inline Error validateDirectBitWriteDevice(const DeviceAddress& device, PlcProfil
 }
 
 inline Error validateDirectDWordReadDevice(const DeviceAddress& device, PlcProfile profile) {
-    if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    const Error identity_error = validateDeviceIdentity(device, profile);
+    if (identity_error != Error::Ok) return identity_error;
     if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
@@ -901,7 +953,8 @@ inline Error validateDirectDWordReadDevice(const DeviceAddress& device, PlcProfi
 }
 
 inline Error validateDirectWordWriteDevice(const DeviceAddress& device, PlcProfile profile) {
-    if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    const Error identity_error = validateDeviceIdentity(device, profile);
+    if (identity_error != Error::Ok) return identity_error;
     if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) ||
         isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
@@ -911,7 +964,8 @@ inline Error validateDirectWordWriteDevice(const DeviceAddress& device, PlcProfi
 }
 
 inline Error validateDirectDWordWriteDevice(const DeviceAddress& device, PlcProfile profile) {
-    if (device.profile() != profile || profile == PlcProfile::Unspecified) return Error::InvalidArgument;
+    const Error identity_error = validateDeviceIdentity(device, profile);
+    if (identity_error != Error::Ok) return identity_error;
     if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) ||
         isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
@@ -928,9 +982,8 @@ inline Error validateDirectDeviceList(const DeviceAddress* devices, size_t count
         return Error::InvalidArgument;
     }
     for (size_t i = 0; i < count; ++i) {
-        if (devices[i].profile() != profile || profile == PlcProfile::Unspecified) {
-            return Error::InvalidArgument;
-        }
+        const Error identity_error = validateDeviceIdentity(devices[i], profile);
+        if (identity_error != Error::Ok) return identity_error;
         if (!isDirectDeviceWireRepresentable(devices[i], profile)) {
             return Error::InvalidArgument;
         }
@@ -1244,9 +1297,8 @@ inline Error summarizeBlockReadList(const DeviceBlockRead* blocks, size_t count,
         return Error::InvalidArgument;
     }
     for (size_t i = 0; i < count; ++i) {
-        if (blocks[i].device.profile() != profile || profile == PlcProfile::Unspecified) {
-            return Error::InvalidArgument;
-        }
+        const Error identity_error = validateDeviceIdentity(blocks[i].device, profile);
+        if (identity_error != Error::Ok) return identity_error;
         if (blocks[i].points == 0) {
             return Error::InvalidArgument;
         }
@@ -1270,9 +1322,8 @@ inline Error summarizeBlockWriteList(const DeviceBlockWrite* blocks, size_t coun
         return Error::InvalidArgument;
     }
     for (size_t i = 0; i < count; ++i) {
-        if (blocks[i].device.profile() != profile || profile == PlcProfile::Unspecified) {
-            return Error::InvalidArgument;
-        }
+        const Error identity_error = validateDeviceIdentity(blocks[i].device, profile);
+        if (identity_error != Error::Ok) return identity_error;
         if (blocks[i].points == 0 || blocks[i].values == nullptr) {
             return Error::InvalidArgument;
         }
@@ -1287,19 +1338,14 @@ inline Error summarizeBlockWriteList(const DeviceBlockWrite* blocks, size_t coun
     return Error::Ok;
 }
 
-inline Error encodeRemotePasswordPayload(
+inline Error remotePasswordPayloadLength(
     const char* password,
     CompatibilityMode mode,
-    uint8_t* out,
-    size_t capacity,
     size_t& payload_length
 ) {
     payload_length = 0;
     if (password == nullptr) {
         return Error::InvalidArgument;
-    }
-    if (out == nullptr || capacity < 8U) {
-        return Error::BufferTooSmall;
     }
 
     size_t password_length = 0;
@@ -1320,13 +1366,22 @@ inline Error encodeRemotePasswordPayload(
     if (mode == CompatibilityMode::iQR && password_length < 6U) {
         return Error::InvalidArgument;
     }
-    if (capacity < (2U + password_length)) {
-        return Error::BufferTooSmall;
-    }
-
-    writeLe16(out, static_cast<uint16_t>(password_length));
-    memcpy(out + 2, password, password_length);
     payload_length = 2U + password_length;
+    return Error::Ok;
+}
+
+inline Error encodeRemotePasswordPayload(
+    const char* password,
+    CompatibilityMode mode,
+    uint8_t* out,
+    size_t capacity,
+    size_t& payload_length
+) {
+    Error error = remotePasswordPayloadLength(password, mode, payload_length);
+    if (error != Error::Ok) return error;
+    if (out == nullptr || capacity < payload_length) return Error::BufferTooSmall;
+    writeLe16(out, static_cast<uint16_t>(payload_length - 2U));
+    memcpy(out + 2, password, payload_length - 2U);
     return Error::Ok;
 }
 
@@ -1519,6 +1574,7 @@ SlmpClient::SlmpClient(
       timeout_ms_(3000),
       serial_(0),
       last_error_(Error::Ok),
+      last_outcome_unknown_reason_(Error::Ok),
       last_end_code_(0),
       last_error_info_(),
       last_profile_feature_error_info_(),
@@ -1532,6 +1588,9 @@ SlmpClient::SlmpClient(
       state_(State::Idle),
       bytes_transferred_(0),
       request_started_ms_(0),
+      request_deadline_started_(false),
+      request_may_have_been_sent_(false),
+      maximum_success_response_data_length_(0U),
       async_ctx_{} {
     if (!isConnectionSelectablePlcProfile(profile)) {
         setError(Error::InvalidArgument);
@@ -1586,11 +1645,10 @@ bool SlmpClient::isBusy() const {
 
 bool SlmpClient::connect(const char* host, uint16_t port) {
     if (isBusy()) {
-        transport_.close();
-        resetAsyncState();
-        setError(Error::TransportError);
+        setError(Error::Busy);
+        return false;
     }
-    if (host == nullptr || host[0] == '\0' || port == 0 ||
+    if (host == nullptr || host[0] == '\0' || isIpv6Literal(host) || port == 0 ||
         !isConnectionSelectablePlcProfile(plc_profile_) ||
         tx_buffer_ == nullptr || rx_buffer_ == nullptr ||
         tx_capacity_ < kRequestHeaderSize4E || rx_capacity_ < kResponsePrefixSize4E + 2U) {
@@ -1609,11 +1667,11 @@ bool SlmpClient::connect(const char* host, uint16_t port) {
 
 void SlmpClient::close() {
     const bool interrupted = isBusy();
+    if (interrupted) {
+        setError(Error::Closed);
+    }
     transport_.close();
     resetAsyncState();
-    if (interrupted) {
-        setError(Error::TransportError);
-    }
 }
 
 bool SlmpClient::connected() const {
@@ -1702,6 +1760,17 @@ Error SlmpClient::lastError() const {
     return last_error_;
 }
 
+inline size_t encodedExtDeviceSpecSize(const ExtDeviceSpec& spec, CompatibilityMode mode) {
+    if (spec.kind == ExtDeviceSpec::Kind::ModuleBuf) {
+        return mode == CompatibilityMode::Legacy ? 11U : 13U;
+    }
+    return 11U;
+}
+
+Error SlmpClient::lastOutcomeUnknownReason() const {
+    return last_error_ == Error::OutcomeUnknown ? last_outcome_unknown_reason_ : Error::Ok;
+}
+
 uint16_t SlmpClient::lastEndCode() const {
     return last_end_code_;
 }
@@ -1746,34 +1815,15 @@ Error SlmpClient::startAsync(
     AsyncContext::Type type,
     size_t payload_length,
     uint32_t now_ms,
+    size_t maximum_success_response_data_length,
+    bool no_response,
     bool extended_ql_layout
 ) {
-    if (!isConnectionSelectablePlcProfile(plc_profile_)) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    if (isBusy()) {
-        setError(Error::Busy);
-        return last_error_;
-    }
-    if (!isSpecifiedPlcProfile(plc_profile_)) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-
-    if (payload_length > requestPayloadLimit(transport_, frame_type_)) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    size_t request_header_size = (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
-    if (!transport_.connected()) {
-        setError(Error::NotConnected);
-        return last_error_;
-    }
-    if (tx_capacity_ < request_header_size + payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(
+        payload_length, maximum_success_response_data_length, no_response);
+    if (capacity_error != Error::Ok) return capacity_error;
+    const size_t request_header_size =
+        (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
 
     uint16_t command = 0;
     uint16_t subcommand = 0;
@@ -1857,6 +1907,7 @@ Error SlmpClient::startAsync(
             subcommand = 0x0000;
             break;
         case AsyncContext::Type::ReadLongTimer:
+        case AsyncContext::Type::ReadLongTimerStates:
             command = kCommandDeviceRead;
             subcommand = subcommand_word;
             break;
@@ -1988,10 +2039,54 @@ Error SlmpClient::startAsync(
     state_ = State::Sending;
     bytes_transferred_ = 0;
     request_started_ms_ = now_ms;
+    request_deadline_started_ = false;
+    request_may_have_been_sent_ = false;
+    maximum_success_response_data_length_ = maximum_success_response_data_length;
     async_ctx_.type = type;
 
     setError(Error::Ok);
     return last_error_;
+}
+
+Error SlmpClient::validateAsyncCapacity(
+    size_t payload_length,
+    size_t maximum_success_response_data_length,
+    bool no_response
+) {
+    if (isBusy()) return Error::Busy;
+    if (!isConnectionSelectablePlcProfile(plc_profile_) ||
+        !isSpecifiedPlcProfile(plc_profile_)) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (payload_length > requestPayloadLimit(transport_, frame_type_) ||
+        maximum_success_response_data_length > kMaximumResponseDataLength) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (!transport_.connected()) {
+        setError(Error::NotConnected);
+        return last_error_;
+    }
+    const size_t request_header_size =
+        (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
+    if (tx_capacity_ < request_header_size + payload_length) {
+        setError(Error::BufferTooSmall);
+        return last_error_;
+    }
+    if (!no_response) {
+        const size_t response_prefix_size =
+            (frame_type_ == FrameType::Frame4E) ? kResponsePrefixSize4E : kResponsePrefixSize3E;
+        const size_t response_data_capacity =
+            maximum_success_response_data_length > kMaximumPlcErrorInformationLength
+            ? maximum_success_response_data_length
+            : kMaximumPlcErrorInformationLength;
+        if (rx_capacity_ < response_prefix_size + 2U + response_data_capacity) {
+            setError(Error::BufferTooSmall);
+            return last_error_;
+        }
+    }
+    return Error::Ok;
 }
 
 Error SlmpClient::ensureBeginIdle() const {
@@ -2003,16 +2098,30 @@ void SlmpClient::resetAsyncState() {
     bytes_transferred_ = 0U;
     current_response_length_ = 0U;
     current_response_matches_request_ = false;
+    request_deadline_started_ = false;
+    request_may_have_been_sent_ = false;
+    maximum_success_response_data_length_ = 0U;
     async_ctx_ = AsyncContext{};
 }
 
 void SlmpClient::update(uint32_t now_ms) {
     if (state_ == State::Idle) return;
 
-    if (now_ms - request_started_ms_ >= timeout_ms_) {
-        transport_.close();
+    if (!transport_.connected()) {
         setError(Error::TransportError);
-        state_ = State::Idle;
+        transport_.close();
+        resetAsyncState();
+        return;
+    }
+
+    if (!request_deadline_started_) {
+        request_started_ms_ = now_ms;
+        request_deadline_started_ = true;
+    }
+    if (now_ms - request_started_ms_ >= timeout_ms_) {
+        setError(Error::Timeout);
+        transport_.close();
+        resetAsyncState();
         return;
     }
 
@@ -2022,12 +2131,13 @@ void SlmpClient::update(uint32_t now_ms) {
         const size_t remaining = last_request_length_ - bytes_transferred_;
         size_t written = transport_.write(tx_buffer_ + bytes_transferred_, remaining);
         if (written > remaining) {
-            transport_.close();
             setError(Error::TransportError);
-            state_ = State::Idle;
+            transport_.close();
+            resetAsyncState();
             return;
         }
         if (written > 0) {
+            request_may_have_been_sent_ = true;
             bytes_transferred_ += written;
             if (bytes_transferred_ == last_request_length_) {
                 ++request_count_;
@@ -2046,9 +2156,9 @@ void SlmpClient::update(uint32_t now_ms) {
         const size_t requested = response_prefix_size - bytes_transferred_;
         size_t read = transport_.read(rx_buffer_ + bytes_transferred_, requested);
         if (read > requested) {
-            transport_.close();
             setError(Error::TransportError);
-            state_ = State::Idle;
+            transport_.close();
+            resetAsyncState();
             return;
         }
         if (read > 0) {
@@ -2059,7 +2169,7 @@ void SlmpClient::update(uint32_t now_ms) {
                 datagram_bytes_remaining == 0U) {
                 transport_.close();
                 setError(Error::ProtocolError);
-                state_ = State::Idle;
+                resetAsyncState();
                 return;
             }
             if (bytes_transferred_ == response_prefix_size) {
@@ -2069,7 +2179,7 @@ void SlmpClient::update(uint32_t now_ms) {
                         rx_buffer_[4] != 0x00U || rx_buffer_[5] != 0x00U) {
                         transport_.close();
                         setError(Error::ProtocolError);
-                        state_ = State::Idle;
+                        resetAsyncState();
                         return;
                     }
                     response_data_length = readLe16(rx_buffer_ + 11);
@@ -2077,7 +2187,7 @@ void SlmpClient::update(uint32_t now_ms) {
                     if (rx_buffer_[0] != kResponseSubheader3E0 || rx_buffer_[1] != kResponseSubheader3E1) {
                         transport_.close();
                         setError(Error::ProtocolError);
-                        state_ = State::Idle;
+                        resetAsyncState();
                         return;
                     }
                     response_data_length = readLe16(rx_buffer_ + 7);
@@ -2086,7 +2196,7 @@ void SlmpClient::update(uint32_t now_ms) {
                 if (response_data_length < 2U) {
                     transport_.close();
                     setError(Error::ProtocolError);
-                    state_ = State::Idle;
+                    resetAsyncState();
                     return;
                 }
                 datagram_bytes_remaining = 0U;
@@ -2094,7 +2204,7 @@ void SlmpClient::update(uint32_t now_ms) {
                     datagram_bytes_remaining != static_cast<size_t>(response_data_length)) {
                     transport_.close();
                     setError(Error::ProtocolError);
-                    state_ = State::Idle;
+                    resetAsyncState();
                     return;
                 }
                 current_response_length_ = response_prefix_size + response_data_length;
@@ -2105,10 +2215,22 @@ void SlmpClient::update(uint32_t now_ms) {
                     return;
                 }
                 last_response_length_ = current_response_length_;
+                if (current_response_matches_request_) {
+                    const size_t maximum_response_data_length =
+                        2U + (maximum_success_response_data_length_ > kMaximumPlcErrorInformationLength
+                                  ? maximum_success_response_data_length_
+                                  : kMaximumPlcErrorInformationLength);
+                    if (static_cast<size_t>(response_data_length) > maximum_response_data_length) {
+                        transport_.close();
+                        setError(Error::ProtocolError);
+                        resetAsyncState();
+                        return;
+                    }
+                }
                 if (rx_capacity_ < current_response_length_) {
                     transport_.close();
                     setError(Error::BufferTooSmall);
-                    state_ = State::Idle;
+                    resetAsyncState();
                     return;
                 }
                 state_ = State::ReceivingBody;
@@ -2119,9 +2241,9 @@ void SlmpClient::update(uint32_t now_ms) {
         size_t to_read = last_response_length_ - (response_prefix_size + bytes_transferred_);
         size_t read = transport_.read(rx_buffer_ + response_prefix_size + bytes_transferred_, to_read);
         if (read > to_read) {
-            transport_.close();
             setError(Error::TransportError);
-            state_ = State::Idle;
+            transport_.close();
+            resetAsyncState();
             return;
         }
         if (read > 0) {
@@ -2136,9 +2258,12 @@ void SlmpClient::update(uint32_t now_ms) {
                 }
                 state_ = State::Idle;
                 completeAsync();
-                if (last_error_ == Error::ProtocolError) {
+                if (last_error_ == Error::ProtocolError ||
+                    (last_error_ == Error::OutcomeUnknown &&
+                     last_outcome_unknown_reason_ == Error::ProtocolError)) {
                     transport_.close();
                 }
+                resetAsyncState();
             }
         }
     } else if (state_ == State::DiscardingBody) {
@@ -2147,9 +2272,9 @@ void SlmpClient::update(uint32_t now_ms) {
         const size_t to_read = remaining < rx_capacity_ ? remaining : rx_capacity_;
         const size_t read = transport_.read(rx_buffer_, to_read);
         if (read > to_read) {
-            transport_.close();
             setError(Error::TransportError);
-            state_ = State::Idle;
+            transport_.close();
+            resetAsyncState();
             return;
         }
         if (read > 0U) {
@@ -2173,6 +2298,57 @@ bool SlmpClient::responseIdentityMatchesRequest() const {
     return memcmp(rx_buffer_ + 2U, tx_buffer_ + 2U, 5U) == 0;
 }
 
+bool SlmpClient::activeOperationChangesState() const {
+    switch (async_ctx_.type) {
+        case AsyncContext::Type::WriteWords:
+        case AsyncContext::Type::WriteBits:
+        case AsyncContext::Type::WriteDWords:
+        case AsyncContext::Type::WriteFloat32s:
+        case AsyncContext::Type::WriteRandomWords:
+        case AsyncContext::Type::WriteRandomBits:
+        case AsyncContext::Type::WriteBlock:
+        case AsyncContext::Type::RemoteRun:
+        case AsyncContext::Type::RemoteStop:
+        case AsyncContext::Type::RemotePause:
+        case AsyncContext::Type::RemoteLatchClear:
+        case AsyncContext::Type::RemoteReset:
+        case AsyncContext::Type::ClearError:
+        case AsyncContext::Type::PasswordUnlock:
+        case AsyncContext::Type::PasswordLock:
+        case AsyncContext::Type::WriteModuleBufWords:
+        case AsyncContext::Type::WriteModuleBufBits:
+        case AsyncContext::Type::WriteWordsLinkDirect:
+        case AsyncContext::Type::WriteBitsLinkDirect:
+        case AsyncContext::Type::WriteMemoryWords:
+        case AsyncContext::Type::WriteExtendUnitBytes:
+        case AsyncContext::Type::WriteArrayLabels:
+        case AsyncContext::Type::WriteRandomLabels:
+        case AsyncContext::Type::WriteRandomWordsExt:
+        case AsyncContext::Type::WriteRandomBitsExt:
+        case AsyncContext::Type::RegisterMonitorDevices:
+        case AsyncContext::Type::RegisterMonitorDevicesExt:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool SlmpClient::activeFailureCanBeOutcomeUnknown(Error error) const {
+    if (!request_may_have_been_sent_ || !activeOperationChangesState()) {
+        return false;
+    }
+    switch (error) {
+        case Error::Timeout:
+        case Error::Closed:
+        case Error::TransportError:
+        case Error::ProtocolError:
+        case Error::BufferTooSmall:
+            return true;
+        default:
+            return false;
+    }
+}
+
 void SlmpClient::completeAsync() {
     size_t response_prefix_size = (frame_type_ == FrameType::Frame4E) ? kResponsePrefixSize4E : kResponsePrefixSize3E;
     uint16_t end_code = readLe16(rx_buffer_ + response_prefix_size);
@@ -2188,6 +2364,10 @@ void SlmpClient::completeAsync() {
 
     switch (async_ctx_.type) {
         case AsyncContext::Type::ReadTypeName: {
+            if (response_length != 16U && response_length != 18U) {
+                setError(Error::ProtocolError);
+                return;
+            }
             TypeNameInfo& out = *async_ctx_.data.readTypeName.out;
             size_t model_length = response_length < 16 ? response_length : 16;
             memcpy(out.model, response_data, model_length);
@@ -2241,17 +2421,11 @@ void SlmpClient::completeAsync() {
         case AsyncContext::Type::ReadBits: {
             bool* values = static_cast<bool*>(async_ctx_.data.common.values);
             uint16_t points = async_ctx_.data.common.points;
-            size_t expected_bytes = packedBitBytes(points);
-            if (response_length < expected_bytes) {
-                setError(Error::ProtocolError);
+            const Error decode_error = decodePackedBitsExact(
+                response_data, response_length, points, values);
+            if (decode_error != Error::Ok) {
+                setError(decode_error);
                 return;
-            }
-            size_t bit_index = 0;
-            for (size_t i = 0; i < expected_bytes && bit_index < points; ++i) {
-                values[bit_index++] = ((response_data[i] >> 4) & 0x1U) != 0;
-                if (bit_index < points) {
-                    values[bit_index++] = (response_data[i] & 0x1U) != 0;
-                }
             }
             break;
         }
@@ -2336,7 +2510,7 @@ void SlmpClient::completeAsync() {
             LongTimerResult* out = async_ctx_.data.readLongTimer.out;
             uint16_t points = async_ctx_.data.readLongTimer.points;
             size_t expected = static_cast<size_t>(points) * 8U;  // 4 words * 2 bytes each
-            if (response_length < expected) {
+            if (response_length != expected) {
                 setError(Error::ProtocolError);
                 return;
             }
@@ -2349,6 +2523,23 @@ void SlmpClient::completeAsync() {
                 out[i].status_word = status;
                 out[i].contact = (status & 0x0002U) != 0;
                 out[i].coil    = (status & 0x0001U) != 0;
+            }
+            break;
+        }
+        case AsyncContext::Type::ReadLongTimerStates: {
+            bool* out = async_ctx_.data.readLongTimerStates.out;
+            const uint16_t points = async_ctx_.data.readLongTimerStates.points;
+            const size_t expected = static_cast<size_t>(points) * 8U;
+            if (response_length != expected) {
+                setError(Error::ProtocolError);
+                return;
+            }
+            const uint16_t mask = async_ctx_.data.readLongTimerStates.contacts
+                ? 0x0002U
+                : 0x0001U;
+            for (uint16_t i = 0U; i < points; ++i) {
+                const size_t base = static_cast<size_t>(i) * 8U;
+                out[i] = (readLe16(response_data + base + 4U) & mask) != 0U;
             }
             break;
         }
@@ -2370,17 +2561,11 @@ void SlmpClient::completeAsync() {
         case AsyncContext::Type::ReadLinkDirectBits: {
             bool* values = static_cast<bool*>(async_ctx_.data.common.values);
             uint16_t points = async_ctx_.data.common.points;
-            size_t expected_bytes = packedBitBytes(points);
-            if (response_length < expected_bytes) {
-                setError(Error::ProtocolError);
+            const Error decode_error = decodePackedBitsExact(
+                response_data, response_length, points, values);
+            if (decode_error != Error::Ok) {
+                setError(decode_error);
                 return;
-            }
-            size_t bit_index = 0;
-            for (size_t i = 0; i < expected_bytes && bit_index < points; ++i) {
-                values[bit_index++] = ((response_data[i] >> 4) & 0x1U) != 0;
-                if (bit_index < points) {
-                    values[bit_index++] = (response_data[i] & 0x1U) != 0;
-                }
             }
             break;
         }
@@ -2522,11 +2707,13 @@ void SlmpClient::completeAsync() {
 Error SlmpClient::beginReadTypeName(TypeNameInfo& out, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::TypeName);
     if (guard_error != Error::Ok) return guard_error;
+    const Error capacity_error = validateAsyncCapacity(0U, 18U);
+    if (capacity_error != Error::Ok) return capacity_error;
     out.model[0] = '\0';
     out.model_code = 0;
     out.has_model_code = false;
     async_ctx_.data.readTypeName.out = &out;
-    return startAsync(AsyncContext::Type::ReadTypeName, 0, now_ms);
+    return startAsync(AsyncContext::Type::ReadTypeName, 0U, now_ms, 18U);
 }
 
 Error SlmpClient::readTypeName(TypeNameInfo& out) {
@@ -2575,8 +2762,12 @@ Error SlmpClient::beginReadWords(
 ) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::Direct);
     if (guard_error != Error::Ok) return guard_error;
-    if (values == nullptr || value_capacity < points || validateDirectWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
+    if (values == nullptr || validateDirectWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (value_capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     Error validate_error = validateDirectWordReadDevice(device, points, plc_profile_);
@@ -2584,10 +2775,11 @@ Error SlmpClient::beginReadWords(
         setError(validate_error);
         return last_error_;
     }
-    if (tx_capacity_ < 8) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const size_t payload_length =
+        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
+    const Error capacity_error = validateAsyncCapacity(
+        payload_length, static_cast<size_t>(points) * 2U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     size_t written = encodeDeviceSpec(device, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -2598,7 +2790,9 @@ Error SlmpClient::beginReadWords(
 
     async_ctx_.data.common.values = values;
     async_ctx_.data.common.points = points;
-    return startAsync(AsyncContext::Type::ReadWords, written + 2U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadWords, written + 2U, now_ms,
+        static_cast<size_t>(points) * 2U);
 }
 
 Error SlmpClient::readWords(
@@ -2635,10 +2829,8 @@ Error SlmpClient::beginWriteWords(
 
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
     size_t payload_length = spec_size + 2U + (count * 2U);
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     size_t written = encodeDeviceSpec(device, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -2671,8 +2863,12 @@ Error SlmpClient::beginReadBits(
 ) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::Direct);
     if (guard_error != Error::Ok) return guard_error;
-    if (values == nullptr || value_capacity < points || validateDirectBitAccessPoints(points, plc_profile_, false) != Error::Ok) {
+    if (values == nullptr || validateDirectBitAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (value_capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     Error validate_error = validateDirectBitReadDevice(device, plc_profile_);
@@ -2680,10 +2876,10 @@ Error SlmpClient::beginReadBits(
         setError(validate_error);
         return last_error_;
     }
-    if (tx_capacity_ < 8) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const size_t payload_length =
+        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, packedBitBytes(points));
+    if (capacity_error != Error::Ok) return capacity_error;
 
     size_t written = encodeDeviceSpec(device, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -2694,7 +2890,7 @@ Error SlmpClient::beginReadBits(
 
     async_ctx_.data.common.values = values;
     async_ctx_.data.common.points = points;
-    return startAsync(AsyncContext::Type::ReadBits, written + 2U, now_ms);
+    return startAsync(AsyncContext::Type::ReadBits, written + 2U, now_ms, packedBitBytes(points));
 }
 
 Error SlmpClient::readBits(const DeviceAddress& device, uint16_t points, bool* values, size_t value_capacity) {
@@ -2726,10 +2922,8 @@ Error SlmpClient::beginWriteBits(
 
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
     size_t payload_length = spec_size + 2U + packedBitBytes(count);
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     size_t written = encodeDeviceSpec(device, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -2769,8 +2963,12 @@ Error SlmpClient::beginReadDWords(
 ) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::Direct);
     if (guard_error != Error::Ok) return guard_error;
-    if (values == nullptr || value_capacity < points || validateDirectDWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
+    if (values == nullptr || validateDirectDWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (value_capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     Error validate_error = validateDirectDWordReadDevice(device, plc_profile_);
@@ -2778,10 +2976,11 @@ Error SlmpClient::beginReadDWords(
         setError(validate_error);
         return last_error_;
     }
-    if (tx_capacity_ < 8) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const size_t payload_length =
+        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
+    const Error capacity_error = validateAsyncCapacity(
+        payload_length, static_cast<size_t>(points) * 4U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     size_t written = encodeDeviceSpec(device, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -2792,7 +2991,9 @@ Error SlmpClient::beginReadDWords(
 
     async_ctx_.data.common.values = values;
     async_ctx_.data.common.points = points;
-    return startAsync(AsyncContext::Type::ReadDWords, written + 2U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadDWords, written + 2U, now_ms,
+        static_cast<size_t>(points) * 4U);
 }
 
 Error SlmpClient::readDWords(
@@ -2829,10 +3030,8 @@ Error SlmpClient::beginWriteDWords(
 
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
     size_t payload_length = spec_size + 2U + (count * 4U);
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     size_t written = encodeDeviceSpec(device, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -2865,8 +3064,12 @@ Error SlmpClient::beginReadFloat32s(
 ) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::Direct);
     if (guard_error != Error::Ok) return guard_error;
-    if (values == nullptr || value_capacity < points || validateDirectDWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
+    if (values == nullptr || validateDirectDWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (value_capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     Error validate_error = validateDirectDWordReadDevice(device, plc_profile_);
@@ -2874,10 +3077,11 @@ Error SlmpClient::beginReadFloat32s(
         setError(validate_error);
         return last_error_;
     }
-    if (tx_capacity_ < 8) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const size_t payload_length =
+        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
+    const Error capacity_error = validateAsyncCapacity(
+        payload_length, static_cast<size_t>(points) * 4U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     size_t written = encodeDeviceSpec(device, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -2888,7 +3092,9 @@ Error SlmpClient::beginReadFloat32s(
 
     async_ctx_.data.common.values = values;
     async_ctx_.data.common.points = points;
-    return startAsync(AsyncContext::Type::ReadFloat32s, written + 2U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadFloat32s, written + 2U, now_ms,
+        static_cast<size_t>(points) * 4U);
 }
 
 Error SlmpClient::readFloat32s(
@@ -2925,10 +3131,8 @@ Error SlmpClient::beginWriteFloat32s(
 
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
     size_t payload_length = spec_size + 2U + (count * 4U);
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     size_t written = encodeDeviceSpec(device, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -2959,7 +3163,7 @@ Error SlmpClient::writeFloat32s(const DeviceAddress& device, const float* values
 Error SlmpClient::beginReadLongTimer(int head_no, int points, LongTimerResult* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::LongDevicePath);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || capacity < static_cast<size_t>(points)) {
+    if (out == nullptr) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
@@ -2968,10 +3172,15 @@ Error SlmpClient::beginReadLongTimer(int head_no, int points, LongTimerResult* o
         setError(range_error);
         return last_error_;
     }
-    if (tx_capacity_ < 8U) {
+    if (capacity < static_cast<size_t>(points)) {
         setError(Error::BufferTooSmall);
         return last_error_;
     }
+    const size_t payload_length =
+        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
+    const size_t response_data_length = static_cast<size_t>(points) * 8U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
+    if (capacity_error != Error::Ok) return capacity_error;
     uint16_t word_points = static_cast<uint16_t>(static_cast<size_t>(points) * 4U);
     DeviceAddress dev{plc_profile_, DeviceCode::LTN, static_cast<uint32_t>(head_no)};
     size_t written = encodeDeviceSpec(dev, compatibility_mode_, tx_buffer_, tx_capacity_);
@@ -2982,7 +3191,9 @@ Error SlmpClient::beginReadLongTimer(int head_no, int points, LongTimerResult* o
     writeLe16(tx_buffer_ + written, word_points);
     async_ctx_.data.readLongTimer.out = out;
     async_ctx_.data.readLongTimer.points = static_cast<uint16_t>(points);
-    return startAsync(AsyncContext::Type::ReadLongTimer, written + 2U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadLongTimer, written + 2U, now_ms,
+        response_data_length);
 }
 
 Error SlmpClient::readLongTimer(int head_no, int points, LongTimerResult* out, size_t capacity) {
@@ -2995,7 +3206,7 @@ Error SlmpClient::readLongTimer(int head_no, int points, LongTimerResult* out, s
 Error SlmpClient::beginReadLongRetentiveTimer(int head_no, int points, LongTimerResult* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::LongDevicePath);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || capacity < static_cast<size_t>(points)) {
+    if (out == nullptr) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
@@ -3004,10 +3215,15 @@ Error SlmpClient::beginReadLongRetentiveTimer(int head_no, int points, LongTimer
         setError(range_error);
         return last_error_;
     }
-    if (tx_capacity_ < 8U) {
+    if (capacity < static_cast<size_t>(points)) {
         setError(Error::BufferTooSmall);
         return last_error_;
     }
+    const size_t payload_length =
+        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
+    const size_t response_data_length = static_cast<size_t>(points) * 8U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
+    if (capacity_error != Error::Ok) return capacity_error;
     uint16_t word_points = static_cast<uint16_t>(static_cast<size_t>(points) * 4U);
     DeviceAddress dev{plc_profile_, DeviceCode::LSTN, static_cast<uint32_t>(head_no)};
     size_t written = encodeDeviceSpec(dev, compatibility_mode_, tx_buffer_, tx_capacity_);
@@ -3018,7 +3234,9 @@ Error SlmpClient::beginReadLongRetentiveTimer(int head_no, int points, LongTimer
     writeLe16(tx_buffer_ + written, word_points);
     async_ctx_.data.readLongTimer.out = out;
     async_ctx_.data.readLongTimer.points = static_cast<uint16_t>(points);
-    return startAsync(AsyncContext::Type::ReadLongTimer, written + 2U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadLongTimer, written + 2U, now_ms,
+        response_data_length);
 }
 
 Error SlmpClient::readLongRetentiveTimer(int head_no, int points, LongTimerResult* out, size_t capacity) {
@@ -3028,116 +3246,73 @@ Error SlmpClient::readLongRetentiveTimer(int head_no, int points, LongTimerResul
     return last_error_;
 }
 
-Error SlmpClient::readLtcStates(int head_no, int points, bool* out, size_t capacity) {
-    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || capacity < static_cast<size_t>(points)) {
+Error SlmpClient::readLongTimerStates(
+    int head_no,
+    int points,
+    bool* out,
+    size_t capacity,
+    bool retentive,
+    bool contacts
+) {
+    const Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::LongDevicePath);
+    if (guard_error != Error::Ok) return guard_error;
+    if (out == nullptr) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
+    const Error range_error = validateLongTimerReadRange(
+        head_no, points, plc_profile_, compatibility_mode_);
     if (range_error != Error::Ok) {
         setError(range_error);
         return last_error_;
     }
-    if (!isAligned(rx_buffer_, alignof(LongTimerResult))) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    LongTimerResult* tmp = reinterpret_cast<LongTimerResult*>(rx_buffer_);
-    size_t tmp_capacity = rx_capacity_ / sizeof(LongTimerResult);
-    if (tmp_capacity < static_cast<size_t>(points)) {
+    if (capacity < static_cast<size_t>(points)) {
         setError(Error::BufferTooSmall);
         return last_error_;
     }
-    initializeLongTimerResults(tmp, points);
-    Error err = readLongTimer(head_no, points, tmp, tmp_capacity);
-    if (err != Error::Ok) return err;
-    for (int i = 0; i < points; ++i) out[i] = tmp[i].coil;
+    const size_t payload_length =
+        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
+    const size_t response_data_length = static_cast<size_t>(points) * 8U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
+    if (capacity_error != Error::Ok) return capacity_error;
+
+    const DeviceAddress device{
+        plc_profile_, retentive ? DeviceCode::LSTN : DeviceCode::LTN,
+        static_cast<uint32_t>(head_no)};
+    const size_t written = encodeDeviceSpec(
+        device, compatibility_mode_, tx_buffer_, tx_capacity_);
+    if (written == 0U) {
+        setError(Error::BufferTooSmall);
+        return last_error_;
+    }
+    writeLe16(
+        tx_buffer_ + written,
+        static_cast<uint16_t>(static_cast<size_t>(points) * 4U));
+    async_ctx_.data.readLongTimerStates.out = out;
+    async_ctx_.data.readLongTimerStates.points = static_cast<uint16_t>(points);
+    async_ctx_.data.readLongTimerStates.contacts = contacts;
+    Error error = startAsync(
+        AsyncContext::Type::ReadLongTimerStates, written + 2U, getTimeMs(),
+        response_data_length);
+    if (error != Error::Ok) return error;
+    while (isBusy()) update(getTimeMs());
     return last_error_;
+}
+
+Error SlmpClient::readLtcStates(int head_no, int points, bool* out, size_t capacity) {
+    return readLongTimerStates(head_no, points, out, capacity, false, false);
 }
 
 Error SlmpClient::readLtsStates(int head_no, int points, bool* out, size_t capacity) {
-    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || capacity < static_cast<size_t>(points)) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
-    if (range_error != Error::Ok) {
-        setError(range_error);
-        return last_error_;
-    }
-    if (!isAligned(rx_buffer_, alignof(LongTimerResult))) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    LongTimerResult* tmp = reinterpret_cast<LongTimerResult*>(rx_buffer_);
-    size_t tmp_capacity = rx_capacity_ / sizeof(LongTimerResult);
-    if (tmp_capacity < static_cast<size_t>(points)) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    initializeLongTimerResults(tmp, points);
-    Error err = readLongTimer(head_no, points, tmp, tmp_capacity);
-    if (err != Error::Ok) return err;
-    for (int i = 0; i < points; ++i) out[i] = tmp[i].contact;
-    return last_error_;
+    return readLongTimerStates(head_no, points, out, capacity, false, true);
 }
 
 Error SlmpClient::readLstcStates(int head_no, int points, bool* out, size_t capacity) {
-    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || capacity < static_cast<size_t>(points)) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
-    if (range_error != Error::Ok) {
-        setError(range_error);
-        return last_error_;
-    }
-    if (!isAligned(rx_buffer_, alignof(LongTimerResult))) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    LongTimerResult* tmp = reinterpret_cast<LongTimerResult*>(rx_buffer_);
-    size_t tmp_capacity = rx_capacity_ / sizeof(LongTimerResult);
-    if (tmp_capacity < static_cast<size_t>(points)) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    initializeLongTimerResults(tmp, points);
-    Error err = readLongRetentiveTimer(head_no, points, tmp, tmp_capacity);
-    if (err != Error::Ok) return err;
-    for (int i = 0; i < points; ++i) out[i] = tmp[i].coil;
-    return last_error_;
+    return readLongTimerStates(head_no, points, out, capacity, true, false);
 }
 
 Error SlmpClient::readLstsStates(int head_no, int points, bool* out, size_t capacity) {
-    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || capacity < static_cast<size_t>(points)) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    Error range_error = validateLongTimerReadRange(head_no, points, plc_profile_, compatibility_mode_);
-    if (range_error != Error::Ok) {
-        setError(range_error);
-        return last_error_;
-    }
-    if (!isAligned(rx_buffer_, alignof(LongTimerResult))) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    LongTimerResult* tmp = reinterpret_cast<LongTimerResult*>(rx_buffer_);
-    size_t tmp_capacity = rx_capacity_ / sizeof(LongTimerResult);
-    if (tmp_capacity < static_cast<size_t>(points)) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    initializeLongTimerResults(tmp, points);
-    Error err = readLongRetentiveTimer(head_no, points, tmp, tmp_capacity);
-    if (err != Error::Ok) return err;
-    for (int i = 0; i < points; ++i) out[i] = tmp[i].contact;
-    return last_error_;
+    return readLongTimerStates(head_no, points, out, capacity, true, true);
 }
 
 // -----------------------------------------------------------------------
@@ -3147,14 +3322,20 @@ Error SlmpClient::readLstsStates(int head_no, int points, bool* out, size_t capa
 Error SlmpClient::beginReadWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(use_hg ? ProfileFeatureKey::HgCpuBuffer : ProfileFeatureKey::ExtModuleAccess);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || capacity < points || validateDirectWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
+    if (out == nullptr || validateDirectWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    if (capacity < points) { setError(Error::BufferTooSmall); return last_error_; }
     if (use_hg && !isValidHgModuleSlot(slot)) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    const size_t payload_length =
+        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 11U : 13U) + 2U;
+    const Error capacity_error = validateAsyncCapacity(
+        payload_length, static_cast<size_t>(points) * 2U);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t written = encodeModuleBufDeviceSpec(slot, use_hg, dev_no, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
         setError(Error::BufferTooSmall);
@@ -3163,7 +3344,9 @@ Error SlmpClient::beginReadWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t d
     writeLe16(tx_buffer_ + written, points);
     async_ctx_.data.common.values = out;
     async_ctx_.data.common.points = points;
-    return startAsync(AsyncContext::Type::ReadModuleBufWords, written + 2U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadModuleBufWords, written + 2U, now_ms,
+        static_cast<size_t>(points) * 2U);
 }
 
 Error SlmpClient::readWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity) {
@@ -3184,19 +3367,20 @@ Error SlmpClient::beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t 
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    size_t spec_size = encodeModuleBufDeviceSpec(slot, use_hg, dev_no, compatibility_mode_, tx_buffer_, tx_capacity_);
-    if (spec_size == 0) {
+    const size_t spec_size =
+        (compatibility_mode_ == CompatibilityMode::Legacy) ? 11U : 13U;
+    const size_t payload_length = spec_size + 2U + count * 2U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
+    const size_t encoded_spec_size = encodeModuleBufDeviceSpec(
+        slot, use_hg, dev_no, compatibility_mode_, tx_buffer_, tx_capacity_);
+    if (encoded_spec_size == 0) {
         setError(Error::BufferTooSmall);
         return last_error_;
     }
-    size_t payload_length = spec_size + 2U + count * 2U;
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    writeLe16(tx_buffer_ + spec_size, static_cast<uint16_t>(count));
+    writeLe16(tx_buffer_ + encoded_spec_size, static_cast<uint16_t>(count));
     for (size_t i = 0; i < count; ++i) {
-        writeLe16(tx_buffer_ + spec_size + 2U + i * 2U, values[i]);
+        writeLe16(tx_buffer_ + encoded_spec_size + 2U + i * 2U, values[i]);
     }
     return startAsync(AsyncContext::Type::WriteModuleBufWords, payload_length, now_ms);
 }
@@ -3211,14 +3395,19 @@ Error SlmpClient::writeWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_n
 Error SlmpClient::beginReadBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(use_hg ? ProfileFeatureKey::HgCpuBuffer : ProfileFeatureKey::ExtModuleAccess);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || capacity < points || validateDirectBitAccessPoints(points, plc_profile_, false) != Error::Ok) {
+    if (out == nullptr || validateDirectBitAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    if (capacity < points) { setError(Error::BufferTooSmall); return last_error_; }
     if (use_hg && !isValidHgModuleSlot(slot)) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    const size_t payload_length =
+        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 11U : 13U) + 2U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, packedBitBytes(points));
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t written = encodeModuleBufDeviceSpec(slot, use_hg, dev_no, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
         setError(Error::BufferTooSmall);
@@ -3227,7 +3416,9 @@ Error SlmpClient::beginReadBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t de
     writeLe16(tx_buffer_ + written, points);
     async_ctx_.data.common.values = out;
     async_ctx_.data.common.points = points;
-    return startAsync(AsyncContext::Type::ReadModuleBufBits, written + 2U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadModuleBufBits, written + 2U, now_ms,
+        packedBitBytes(points));
 }
 
 Error SlmpClient::readBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool* out, size_t capacity) {
@@ -3248,23 +3439,24 @@ Error SlmpClient::beginWriteBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t d
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    size_t spec_size = encodeModuleBufDeviceSpec(slot, use_hg, dev_no, compatibility_mode_, tx_buffer_, tx_capacity_);
-    if (spec_size == 0) {
+    const size_t spec_size =
+        (compatibility_mode_ == CompatibilityMode::Legacy) ? 11U : 13U;
+    const size_t payload_length = spec_size + 2U + packedBitBytes(count);
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
+    const size_t encoded_spec_size = encodeModuleBufDeviceSpec(
+        slot, use_hg, dev_no, compatibility_mode_, tx_buffer_, tx_capacity_);
+    if (encoded_spec_size == 0) {
         setError(Error::BufferTooSmall);
         return last_error_;
     }
-    size_t payload_length = spec_size + 2U + packedBitBytes(count);
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    writeLe16(tx_buffer_ + spec_size, static_cast<uint16_t>(count));
+    writeLe16(tx_buffer_ + encoded_spec_size, static_cast<uint16_t>(count));
     for (size_t i = 0; i < packedBitBytes(count); ++i) {
         size_t index = i * 2U;
         uint8_t high = values[index] ? 0x10U : 0x00U;
         uint8_t low = 0x00U;
         if (index + 1U < count && values[index + 1U]) low = 0x01U;
-        tx_buffer_[spec_size + 2U + i] = static_cast<uint8_t>(high | low);
+        tx_buffer_[encoded_spec_size + 2U + i] = static_cast<uint8_t>(high | low);
     }
     return startAsync(AsyncContext::Type::WriteModuleBufBits, payload_length, now_ms);
 }
@@ -3283,15 +3475,22 @@ Error SlmpClient::writeBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no
 Error SlmpClient::beginReadWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::ExtLinkDirect);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || capacity < points || dev_no > 0xFFFFFFUL ||
+    if (out == nullptr || dev_no > 0xFFFFFFUL ||
         validateDirectWordAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     if (!isLinkDirectDeviceCode(code)) {
         setError(Error::UnsupportedDevice);
         return last_error_;
     }
+    const Error capacity_error = validateAsyncCapacity(
+        13U, static_cast<size_t>(points) * 2U);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t written = encodeLinkDirectDeviceSpec(j_net, code, dev_no, tx_buffer_, tx_capacity_);
     if (written == 0) {
         setError(Error::BufferTooSmall);
@@ -3300,7 +3499,9 @@ Error SlmpClient::beginReadWordsLinkDirect(uint8_t j_net, DeviceCode code, uint3
     writeLe16(tx_buffer_ + written, points);
     async_ctx_.data.common.values = out;
     async_ctx_.data.common.points = points;
-    return startAsync(AsyncContext::Type::ReadLinkDirectWords, written + 2U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadLinkDirectWords, written + 2U, now_ms,
+        static_cast<size_t>(points) * 2U);
 }
 
 Error SlmpClient::readWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity) {
@@ -3329,19 +3530,19 @@ Error SlmpClient::beginWriteWordsLinkDirect(uint8_t j_net, DeviceCode code, uint
         setError(validate_error);
         return last_error_;
     }
-    size_t spec_size = encodeLinkDirectDeviceSpec(j_net, code, dev_no, tx_buffer_, tx_capacity_);
-    if (spec_size == 0) {
+    const size_t spec_size = 11U;
+    const size_t payload_length = spec_size + 2U + count * 2U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
+    const size_t encoded_spec_size = encodeLinkDirectDeviceSpec(
+        j_net, code, dev_no, tx_buffer_, tx_capacity_);
+    if (encoded_spec_size == 0) {
         setError(Error::BufferTooSmall);
         return last_error_;
     }
-    size_t payload_length = spec_size + 2U + count * 2U;
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    writeLe16(tx_buffer_ + spec_size, static_cast<uint16_t>(count));
+    writeLe16(tx_buffer_ + encoded_spec_size, static_cast<uint16_t>(count));
     for (size_t i = 0; i < count; ++i) {
-        writeLe16(tx_buffer_ + spec_size + 2U + i * 2U, values[i]);
+        writeLe16(tx_buffer_ + encoded_spec_size + 2U + i * 2U, values[i]);
     }
     return startAsync(AsyncContext::Type::WriteWordsLinkDirect, payload_length, now_ms);
 }
@@ -3356,15 +3557,21 @@ Error SlmpClient::writeWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t 
 Error SlmpClient::beginReadBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, bool* out, size_t capacity, uint32_t now_ms) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::ExtLinkDirect);
     if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || capacity < points || dev_no > 0xFFFFFFUL ||
+    if (out == nullptr || dev_no > 0xFFFFFFUL ||
         validateDirectBitAccessPoints(points, plc_profile_, false) != Error::Ok) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     if (!isLinkDirectDeviceCode(code)) {
         setError(Error::UnsupportedDevice);
         return last_error_;
     }
+    const Error capacity_error = validateAsyncCapacity(13U, packedBitBytes(points));
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t written = encodeLinkDirectDeviceSpec(j_net, code, dev_no, tx_buffer_, tx_capacity_);
     if (written == 0) {
         setError(Error::BufferTooSmall);
@@ -3373,7 +3580,9 @@ Error SlmpClient::beginReadBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32
     writeLe16(tx_buffer_ + written, points);
     async_ctx_.data.common.values = out;
     async_ctx_.data.common.points = points;
-    return startAsync(AsyncContext::Type::ReadLinkDirectBits, written + 2U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadLinkDirectBits, written + 2U, now_ms,
+        packedBitBytes(points));
 }
 
 Error SlmpClient::readBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, bool* out, size_t capacity) {
@@ -3402,23 +3611,23 @@ Error SlmpClient::beginWriteBitsLinkDirect(uint8_t j_net, DeviceCode code, uint3
         setError(validate_error);
         return last_error_;
     }
-    size_t spec_size = encodeLinkDirectDeviceSpec(j_net, code, dev_no, tx_buffer_, tx_capacity_);
-    if (spec_size == 0) {
+    const size_t spec_size = 11U;
+    const size_t payload_length = spec_size + 2U + packedBitBytes(count);
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
+    const size_t encoded_spec_size = encodeLinkDirectDeviceSpec(
+        j_net, code, dev_no, tx_buffer_, tx_capacity_);
+    if (encoded_spec_size == 0) {
         setError(Error::BufferTooSmall);
         return last_error_;
     }
-    size_t payload_length = spec_size + 2U + packedBitBytes(count);
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    writeLe16(tx_buffer_ + spec_size, static_cast<uint16_t>(count));
+    writeLe16(tx_buffer_ + encoded_spec_size, static_cast<uint16_t>(count));
     for (size_t i = 0; i < packedBitBytes(count); ++i) {
         size_t index = i * 2U;
         uint8_t high = values[index] ? 0x10U : 0x00U;
         uint8_t low = 0x00U;
         if (index + 1U < count && values[index + 1U]) low = 0x01U;
-        tx_buffer_[spec_size + 2U + i] = static_cast<uint8_t>(high | low);
+        tx_buffer_[encoded_spec_size + 2U + i] = static_cast<uint8_t>(high | low);
     }
     return startAsync(AsyncContext::Type::WriteBitsLinkDirect, payload_length, now_ms);
 }
@@ -3436,19 +3645,21 @@ Error SlmpClient::writeBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t d
 
 Error SlmpClient::beginReadMemoryWords(uint32_t head_address, uint16_t word_length, uint16_t* out, size_t capacity, uint32_t now_ms) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || capacity < word_length || validateMemoryWordLength(word_length) != Error::Ok) {
+    if (out == nullptr || validateMemoryWordLength(word_length) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (tx_capacity_ < 6U) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    if (capacity < word_length) { setError(Error::BufferTooSmall); return last_error_; }
+    const Error capacity_error = validateAsyncCapacity(
+        6U, static_cast<size_t>(word_length) * 2U);
+    if (capacity_error != Error::Ok) return capacity_error;
     writeLe32(tx_buffer_, head_address);
     writeLe16(tx_buffer_ + 4U, word_length);
     async_ctx_.data.common.values = out;
     async_ctx_.data.common.points = word_length;
-    return startAsync(AsyncContext::Type::ReadMemoryWords, 6U, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadMemoryWords, 6U, now_ms,
+        static_cast<size_t>(word_length) * 2U);
 }
 
 Error SlmpClient::readMemoryWords(uint32_t head_address, uint16_t word_length, uint16_t* out, size_t capacity) {
@@ -3465,10 +3676,8 @@ Error SlmpClient::beginWriteMemoryWords(uint32_t head_address, const uint16_t* v
         return last_error_;
     }
     size_t payload_length = 6U + count * 2U;
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     writeLe32(tx_buffer_, head_address);
     writeLe16(tx_buffer_ + 4U, static_cast<uint16_t>(count));
     for (size_t i = 0; i < count; ++i) {
@@ -3490,20 +3699,19 @@ Error SlmpClient::writeMemoryWords(uint32_t head_address, const uint16_t* values
 
 Error SlmpClient::beginReadExtendUnitBytes(uint32_t head_address, uint16_t byte_length, uint16_t module_no, uint8_t* out, size_t capacity, uint32_t now_ms) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    if (out == nullptr || capacity < byte_length || validateExtendUnitByteLength(byte_length) != Error::Ok) {
+    if (out == nullptr || validateExtendUnitByteLength(byte_length) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (tx_capacity_ < 8U) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    if (capacity < byte_length) { setError(Error::BufferTooSmall); return last_error_; }
+    const Error capacity_error = validateAsyncCapacity(8U, byte_length);
+    if (capacity_error != Error::Ok) return capacity_error;
     writeLe32(tx_buffer_, head_address);
     writeLe16(tx_buffer_ + 4U, byte_length);
     writeLe16(tx_buffer_ + 6U, module_no);
     async_ctx_.data.common.values = out;
     async_ctx_.data.common.points = byte_length;
-    return startAsync(AsyncContext::Type::ReadExtendUnitBytes, 8U, now_ms);
+    return startAsync(AsyncContext::Type::ReadExtendUnitBytes, 8U, now_ms, byte_length);
 }
 
 Error SlmpClient::readExtendUnitBytes(uint32_t head_address, uint16_t byte_length, uint16_t module_no, uint8_t* out, size_t capacity) {
@@ -3514,10 +3722,12 @@ Error SlmpClient::readExtendUnitBytes(uint32_t head_address, uint16_t byte_lengt
 }
 
 Error SlmpClient::readExtendUnitWords(uint32_t head_address, uint16_t word_length, uint16_t module_no, uint16_t* out, size_t capacity) {
-    if (out == nullptr || capacity < word_length || validateExtendUnitWordLength(word_length) != Error::Ok) {
+    if (ensureBeginIdle() != Error::Ok) return Error::Busy;
+    if (out == nullptr || validateExtendUnitWordLength(word_length) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    if (capacity < word_length) { setError(Error::BufferTooSmall); return last_error_; }
     uint16_t byte_length = static_cast<uint16_t>(word_length * 2U);
     uint8_t* byte_buf = reinterpret_cast<uint8_t*>(out);
     Error err = readExtendUnitBytes(head_address, byte_length, module_no, byte_buf, byte_length);
@@ -3536,10 +3746,8 @@ Error SlmpClient::beginWriteExtendUnitBytes(uint32_t head_address, uint16_t modu
         return last_error_;
     }
     size_t payload_length = 8U + byte_length;
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     writeLe32(tx_buffer_, head_address);
     writeLe16(tx_buffer_ + 4U, static_cast<uint16_t>(byte_length));
     writeLe16(tx_buffer_ + 6U, module_no);
@@ -3561,10 +3769,8 @@ Error SlmpClient::writeExtendUnitWords(uint32_t head_address, uint16_t module_no
         return last_error_;
     }
     size_t payload_length = 8U + count * 2U;
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     writeLe32(tx_buffer_, head_address);
     writeLe16(tx_buffer_ + 4U, static_cast<uint16_t>(count * 2U));
     writeLe16(tx_buffer_ + 6U, module_no);
@@ -3609,13 +3815,21 @@ Error SlmpClient::beginReadArrayLabels(
 ) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
     if (points == nullptr || point_count == 0 || point_count > 0xFFFFU ||
-        out == nullptr || out_capacity < point_count || !isValidLabelList(abbrevs, abbrev_count)) {
+        out == nullptr || !isValidLabelList(abbrevs, abbrev_count)) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    if (out_capacity < point_count) {
+        setError(Error::BufferTooSmall);
+        return last_error_;
+    }
+    size_t maximum_response_data_length = 2U;
     for (size_t i = 0; i < point_count; ++i) {
+        size_t data_bytes = 0U;
         if (!hasValidAbbreviationReferences(points[i].label, abbrev_count) || points[i].unit_specification > 1U ||
-            points[i].array_data_length == 0U) {
+            !labelArrayDataBytes(points[i].unit_specification, points[i].array_data_length, data_bytes) ||
+            !addBoundedRequestPayloadLength(
+                maximum_response_data_length, 4U + data_bytes, kMaximumResponseDataLength)) {
             setError(Error::InvalidArgument);
             return last_error_;
         }
@@ -3635,6 +3849,9 @@ Error SlmpClient::beginReadArrayLabels(
             return last_error_;
         }
     }
+    const Error capacity_error = validateAsyncCapacity(
+        bounded_length, maximum_response_data_length);
+    if (capacity_error != Error::Ok) return capacity_error;
     // Encode payload into tx_buffer
     size_t offset = 0;
     if (tx_capacity_ < 4U) { setError(Error::BufferTooSmall); return last_error_; }
@@ -3666,7 +3883,9 @@ Error SlmpClient::beginReadArrayLabels(
         out[i].data = nullptr;
         out[i].data_bytes = 0U;
     }
-    return startAsync(AsyncContext::Type::ReadArrayLabels, offset, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadArrayLabels, offset, now_ms,
+        maximum_response_data_length);
 }
 
 Error SlmpClient::readArrayLabels(
@@ -3720,6 +3939,8 @@ Error SlmpClient::beginWriteArrayLabels(
             return last_error_;
         }
     }
+    const Error capacity_error = validateAsyncCapacity(bounded_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t offset = 0;
     if (tx_capacity_ < 4U) { setError(Error::BufferTooSmall); return last_error_; }
     writeLe16(tx_buffer_ + offset, static_cast<uint16_t>(point_count)); offset += 2U;
@@ -3756,12 +3977,23 @@ Error SlmpClient::writeArrayLabels(
 Error SlmpClient::beginReadRandomLabels(
     const LabelName* labels, size_t label_count,
     LabelRandomReadResult* out, size_t out_capacity, size_t* out_count,
+    size_t maximum_response_data_bytes,
     const LabelName* abbrevs, size_t abbrev_count,
     uint32_t now_ms
 ) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
     if (!isValidLabelList(labels, label_count) || label_count == 0U ||
-        out == nullptr || out_capacity < label_count || !isValidLabelList(abbrevs, abbrev_count)) {
+        out == nullptr || !isValidLabelList(abbrevs, abbrev_count)) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (out_capacity < label_count) {
+        setError(Error::BufferTooSmall);
+        return last_error_;
+    }
+    const size_t minimum_response_data_bytes = 2U + label_count * 6U;
+    if (maximum_response_data_bytes < minimum_response_data_bytes ||
+        maximum_response_data_bytes > kMaximumResponseDataLength) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
@@ -3785,6 +4017,9 @@ Error SlmpClient::beginReadRandomLabels(
             return last_error_;
         }
     }
+    const Error capacity_error = validateAsyncCapacity(
+        bounded_length, maximum_response_data_bytes);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t offset = 0;
     if (tx_capacity_ < 4U) { setError(Error::BufferTooSmall); return last_error_; }
     writeLe16(tx_buffer_ + offset, static_cast<uint16_t>(label_count)); offset += 2U;
@@ -3804,15 +4039,20 @@ Error SlmpClient::beginReadRandomLabels(
     async_ctx_.data.readRandomLabels.capacity = out_capacity;
     async_ctx_.data.readRandomLabels.out_count = out_count;
     if (out_count != nullptr) *out_count = 0U;
-    return startAsync(AsyncContext::Type::ReadRandomLabels, offset, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadRandomLabels, offset, now_ms,
+        maximum_response_data_bytes);
 }
 
 Error SlmpClient::readRandomLabels(
     const LabelName* labels, size_t label_count,
     LabelRandomReadResult* out, size_t out_capacity, size_t* out_count,
+    size_t maximum_response_data_bytes,
     const LabelName* abbrevs, size_t abbrev_count
 ) {
-    Error err = beginReadRandomLabels(labels, label_count, out, out_capacity, out_count, abbrevs, abbrev_count, getTimeMs());
+    Error err = beginReadRandomLabels(
+        labels, label_count, out, out_capacity, out_count,
+        maximum_response_data_bytes, abbrevs, abbrev_count, getTimeMs());
     if (err != Error::Ok) return err;
     while (isBusy()) { update(getTimeMs()); }
     return last_error_;
@@ -3852,6 +4092,8 @@ Error SlmpClient::beginWriteRandomLabels(
             return last_error_;
         }
     }
+    const Error capacity_error = validateAsyncCapacity(bounded_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t offset = 0;
     if (tx_capacity_ < 4U) { setError(Error::BufferTooSmall); return last_error_; }
     writeLe16(tx_buffer_ + offset, static_cast<uint16_t>(point_count)); offset += 2U;
@@ -3932,9 +4174,13 @@ Error SlmpClient::beginReadRandom(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if ((word_count > 0 && (word_values == nullptr || word_value_capacity < word_count)) ||
-        (dword_count > 0 && (dword_values == nullptr || dword_value_capacity < dword_count))) {
+    if ((word_count > 0 && word_values == nullptr) ||
+        (dword_count > 0 && dword_values == nullptr)) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (word_value_capacity < word_count || dword_value_capacity < dword_count) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
 
@@ -3965,10 +4211,9 @@ Error SlmpClient::beginReadRandom(
 
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
     size_t payload_length = 2U + ((word_count + dword_count) * spec_size);
-    if (tx_capacity_ < payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const size_t response_data_length = word_count * 2U + dword_count * 4U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     tx_buffer_[0] = static_cast<uint8_t>(word_count);
     tx_buffer_[1] = static_cast<uint8_t>(dword_count);
@@ -3994,7 +4239,9 @@ Error SlmpClient::beginReadRandom(
     async_ctx_.data.readRandom.dword_values = dword_values;
     async_ctx_.data.readRandom.dword_count = static_cast<uint16_t>(dword_count);
 
-    return startAsync(AsyncContext::Type::ReadRandom, payload_length, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadRandom, payload_length, now_ms,
+        response_data_length);
 }
 
 Error SlmpClient::readRandom(
@@ -4076,11 +4323,8 @@ Error SlmpClient::beginWriteRandomWords(
 
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
     size_t payload_length = 2U + (word_count * (spec_size + 2U)) + (dword_count * (spec_size + 4U));
-    size_t request_header_size = (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
-    if (tx_capacity_ < request_header_size + payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     tx_buffer_[0] = static_cast<uint8_t>(word_count);
     tx_buffer_[1] = static_cast<uint8_t>(dword_count);
@@ -4164,11 +4408,8 @@ Error SlmpClient::beginWriteRandomBits(
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
     size_t val_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 1U : 2U;
     size_t payload_length = 1U + (bit_count * (spec_size + val_size));
-    size_t request_header_size = (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
-    if (tx_capacity_ < request_header_size + payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     tx_buffer_[0] = static_cast<uint8_t>(bit_count);
 
@@ -4244,19 +4485,21 @@ Error SlmpClient::beginReadBlock(
         setError(validate_error);
         return last_error_;
     }
-    if ((total_word_points > 0 && (word_values == nullptr || word_value_capacity < total_word_points)) ||
-        (total_bit_points > 0 && (bit_values == nullptr || bit_value_capacity < total_bit_points))) {
+    if ((total_word_points > 0 && word_values == nullptr) ||
+        (total_bit_points > 0 && bit_values == nullptr)) {
         setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (word_value_capacity < total_word_points || bit_value_capacity < total_bit_points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
 
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
     size_t payload_length = 2U + ((word_block_count + bit_block_count) * (spec_size + 2U));
-    size_t request_header_size = (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
-    if (tx_capacity_ < request_header_size + payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const size_t response_data_length = (total_word_points + total_bit_points) * 2U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     tx_buffer_[0] = static_cast<uint8_t>(word_block_count);
     tx_buffer_[1] = static_cast<uint8_t>(bit_block_count);
@@ -4286,7 +4529,9 @@ Error SlmpClient::beginReadBlock(
     async_ctx_.data.readBlock.bit_values = bit_values;
     async_ctx_.data.readBlock.total_bit_points = total_bit_points;
 
-    return startAsync(AsyncContext::Type::ReadBlock, payload_length, now_ms);
+    return startAsync(
+        AsyncContext::Type::ReadBlock, payload_length, now_ms,
+        response_data_length);
 }
 
 Error SlmpClient::readBlock(
@@ -4369,11 +4614,8 @@ Error SlmpClient::beginWriteBlock(
     size_t payload_length =
         2U + ((word_block_count + bit_block_count) * (spec_size + 2U)) +
         ((total_word_points + total_bit_points) * 2U);
-    size_t request_header_size = (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
-    if (tx_capacity_ < request_header_size + payload_length) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     tx_buffer_[0] = static_cast<uint8_t>(word_block_count);
     tx_buffer_[1] = static_cast<uint8_t>(bit_block_count);
@@ -4437,6 +4679,8 @@ Error SlmpClient::beginRemoteRun(RemoteMode mode, RemoteClearMode clear_mode, ui
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    const Error capacity_error = validateAsyncCapacity(4U, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t payload_length = 0;
     const bool force = mode == RemoteMode::Force;
     Error encode_error = encodeRemoteRunPayload(
@@ -4465,6 +4709,8 @@ Error SlmpClient::remoteRun(RemoteMode mode, RemoteClearMode clear_mode) {
 
 Error SlmpClient::beginRemoteStop(uint32_t now_ms) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
+    const Error capacity_error = validateAsyncCapacity(2U, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t payload_length = 0;
     Error encode_error = encodeRemoteModePayload(0x0001U, tx_buffer_, tx_capacity_, payload_length);
     if (encode_error != Error::Ok) {
@@ -4490,6 +4736,8 @@ Error SlmpClient::beginRemotePause(RemoteMode mode, uint32_t now_ms) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    const Error capacity_error = validateAsyncCapacity(2U, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t payload_length = 0;
     Error encode_error = encodeRemoteModePayload(static_cast<uint16_t>(mode), tx_buffer_, tx_capacity_, payload_length);
     if (encode_error != Error::Ok) {
@@ -4511,6 +4759,8 @@ Error SlmpClient::remotePause(RemoteMode mode) {
 
 Error SlmpClient::beginRemoteLatchClear(uint32_t now_ms) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
+    const Error capacity_error = validateAsyncCapacity(2U, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t payload_length = 0;
     Error encode_error = encodeRemoteModePayload(0x0001U, tx_buffer_, tx_capacity_, payload_length);
     if (encode_error != Error::Ok) {
@@ -4532,13 +4782,16 @@ Error SlmpClient::remoteLatchClear() {
 
 Error SlmpClient::beginRemoteReset(uint32_t now_ms) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
+    const Error capacity_error = validateAsyncCapacity(2U, 0U, true);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t payload_length = 0;
     Error encode_error = encodeRemoteModePayload(0x0001U, tx_buffer_, tx_capacity_, payload_length);
     if (encode_error != Error::Ok) {
         setError(encode_error);
         return last_error_;
     }
-    return startAsync(AsyncContext::Type::RemoteReset, payload_length, now_ms);
+    return startAsync(
+        AsyncContext::Type::RemoteReset, payload_length, now_ms, 0U, true);
 }
 
 Error SlmpClient::remoteReset() {
@@ -4559,21 +4812,40 @@ Error SlmpClient::beginSelfTestLoopback(
     uint32_t now_ms
 ) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
+    if (data == nullptr || data_length == 0U || data_length > 960U ||
+        out == nullptr || out_length == nullptr) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (out_capacity < data_length) {
+        setError(Error::BufferTooSmall);
+        return last_error_;
+    }
+    for (size_t i = 0U; i < data_length; ++i) {
+        const uint8_t value = data[i];
+        if (!((value >= static_cast<uint8_t>('0') && value <= static_cast<uint8_t>('9')) ||
+              (value >= static_cast<uint8_t>('A') && value <= static_cast<uint8_t>('F')))) {
+            setError(Error::InvalidArgument);
+            return last_error_;
+        }
+    }
+    const size_t expected_payload_length = 2U + data_length;
+    const Error capacity_error = validateAsyncCapacity(
+        expected_payload_length, expected_payload_length);
+    if (capacity_error != Error::Ok) return capacity_error;
     size_t payload_length = 0;
     Error encode_error = encodeSelfTestPayload(data, data_length, tx_buffer_, tx_capacity_, payload_length);
     if (encode_error != Error::Ok) {
         setError(encode_error);
         return last_error_;
     }
-    if (out == nullptr || out_length == nullptr || out_capacity < data_length) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
     *out_length = 0U;
     async_ctx_.data.selfTest.out = out;
     async_ctx_.data.selfTest.out_capacity = out_capacity;
     async_ctx_.data.selfTest.out_length = out_length;
-    return startAsync(AsyncContext::Type::SelfTest, payload_length, now_ms);
+    return startAsync(
+        AsyncContext::Type::SelfTest, payload_length, now_ms,
+        expected_payload_length);
 }
 
 Error SlmpClient::selfTestLoopback(
@@ -4593,7 +4865,9 @@ Error SlmpClient::selfTestLoopback(
 
 Error SlmpClient::beginClearError(uint32_t now_ms) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
-    return startAsync(AsyncContext::Type::ClearError, 0, now_ms);
+    const Error capacity_error = validateAsyncCapacity(0U, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
+    return startAsync(AsyncContext::Type::ClearError, 0U, now_ms);
 }
 
 Error SlmpClient::clearError() {
@@ -4608,6 +4882,14 @@ Error SlmpClient::clearError() {
 Error SlmpClient::beginRemotePasswordUnlock(const char* password, uint32_t now_ms) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
     size_t payload_length = 0;
+    Error length_error = remotePasswordPayloadLength(
+        password, compatibility_mode_, payload_length);
+    if (length_error != Error::Ok) {
+        setError(length_error);
+        return last_error_;
+    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     Error encode_error = encodeRemotePasswordPayload(
         password,
         compatibility_mode_,
@@ -4635,6 +4917,14 @@ Error SlmpClient::remotePasswordUnlock(const char* password) {
 Error SlmpClient::beginRemotePasswordLock(const char* password, uint32_t now_ms) {
     if (ensureBeginIdle() != Error::Ok) return Error::Busy;
     size_t payload_length = 0;
+    Error length_error = remotePasswordPayloadLength(
+        password, compatibility_mode_, payload_length);
+    if (length_error != Error::Ok) {
+        setError(length_error);
+        return last_error_;
+    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     Error encode_error = encodeRemotePasswordPayload(
         password,
         compatibility_mode_,
@@ -4660,7 +4950,13 @@ Error SlmpClient::remotePasswordLock(const char* password) {
 }
 
 void SlmpClient::setError(Error error, uint16_t end_code) {
-    last_error_ = error;
+    if (activeFailureCanBeOutcomeUnknown(error)) {
+        last_error_ = Error::OutcomeUnknown;
+        last_outcome_unknown_reason_ = error;
+    } else {
+        last_error_ = error;
+        last_outcome_unknown_reason_ = Error::Ok;
+    }
     last_end_code_ = end_code;
     last_error_info_ = SlmpErrorInfo{};
     last_profile_feature_error_info_ = ProfileFeatureErrorInfo{};
@@ -4726,6 +5022,10 @@ const char* errorString(Error error) {
             return "buffer_too_small";
         case Error::NotConnected:
             return "not_connected";
+        case Error::Timeout:
+            return "timeout";
+        case Error::Closed:
+            return "closed";
         case Error::TransportError:
             return "transport_error";
         case Error::ProtocolError:
@@ -4734,6 +5034,10 @@ const char* errorString(Error error) {
             return "plc_error";
         case Error::ProfileFeatureBlocked:
             return "profile_feature_blocked";
+        case Error::Busy:
+            return "busy";
+        case Error::OutcomeUnknown:
+            return "outcome_unknown";
         default:
             return "unknown_error";
     }
@@ -4796,9 +5100,12 @@ Error SlmpClient::beginReadRandomExt(
     if (validateRandomReadLikeCounts(word_count, dword_count, compatibility_mode_, true, plc_profile_) != Error::Ok) {
         setError(Error::InvalidArgument); return last_error_;
     }
-    if ((word_count > 0 && (word_devices == nullptr || word_values == nullptr || word_value_capacity < word_count)) ||
-        (dword_count > 0 && (dword_devices == nullptr || dword_values == nullptr || dword_value_capacity < dword_count))) {
+    if ((word_count > 0 && (word_devices == nullptr || word_values == nullptr)) ||
+        (dword_count > 0 && (dword_devices == nullptr || dword_values == nullptr))) {
         setError(Error::InvalidArgument); return last_error_;
+    }
+    if (word_value_capacity < word_count || dword_value_capacity < dword_count) {
+        setError(Error::BufferTooSmall); return last_error_;
     }
     Error validate_error = validateExtRandomReadDevices(word_devices, word_count, dword_devices, dword_count);
     if (validate_error != Error::Ok) {
@@ -4822,7 +5129,16 @@ Error SlmpClient::beginReadRandomExt(
         return last_error_;
     }
 
-    if (tx_capacity_ < 2U) { setError(Error::BufferTooSmall); return last_error_; }
+    size_t payload_length = 2U;
+    for (size_t i = 0U; i < word_count; ++i) {
+        payload_length += encodedExtDeviceSpecSize(word_devices[i], compatibility_mode_);
+    }
+    for (size_t i = 0U; i < dword_count; ++i) {
+        payload_length += encodedExtDeviceSpecSize(dword_devices[i], compatibility_mode_);
+    }
+    const size_t response_data_length = word_count * 2U + dword_count * 4U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
+    if (capacity_error != Error::Ok) return capacity_error;
     tx_buffer_[0] = static_cast<uint8_t>(word_count);
     tx_buffer_[1] = static_cast<uint8_t>(dword_count);
     size_t offset = 2U;
@@ -4841,7 +5157,9 @@ Error SlmpClient::beginReadRandomExt(
     async_ctx_.data.readRandom.word_count = static_cast<uint16_t>(word_count);
     async_ctx_.data.readRandom.dword_values = dword_values;
     async_ctx_.data.readRandom.dword_count = static_cast<uint16_t>(dword_count);
-    return startAsync(AsyncContext::Type::ReadRandomExt, offset, now_ms, use_ql_layout);
+    return startAsync(
+        AsyncContext::Type::ReadRandomExt, offset, now_ms,
+        response_data_length, false, use_ql_layout);
 }
 
 Error SlmpClient::readRandomExt(
@@ -4909,7 +5227,15 @@ Error SlmpClient::beginWriteRandomWordsExt(
         return last_error_;
     }
 
-    if (tx_capacity_ < 2U) { setError(Error::BufferTooSmall); return last_error_; }
+    size_t payload_length = 2U;
+    for (size_t i = 0U; i < word_count; ++i) {
+        payload_length += encodedExtDeviceSpecSize(word_devices[i], compatibility_mode_) + 2U;
+    }
+    for (size_t i = 0U; i < dword_count; ++i) {
+        payload_length += encodedExtDeviceSpecSize(dword_devices[i], compatibility_mode_) + 4U;
+    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     tx_buffer_[0] = static_cast<uint8_t>(word_count);
     tx_buffer_[1] = static_cast<uint8_t>(dword_count);
     size_t offset = 2U;
@@ -4925,7 +5251,9 @@ Error SlmpClient::beginWriteRandomWordsExt(
         writeLe32(tx_buffer_ + offset + written, dword_values[i]);
         offset += written + 4U;
     }
-    return startAsync(AsyncContext::Type::WriteRandomWordsExt, offset, now_ms, use_ql_layout);
+    return startAsync(
+        AsyncContext::Type::WriteRandomWordsExt, offset, now_ms,
+        0U, false, use_ql_layout);
 }
 
 Error SlmpClient::writeRandomWordsExt(
@@ -4972,10 +5300,16 @@ Error SlmpClient::beginWriteRandomBitsExt(
         return last_error_;
     }
 
-    if (tx_capacity_ < 2U) { setError(Error::BufferTooSmall); return last_error_; }
+    const size_t val_size =
+        (compatibility_mode_ == CompatibilityMode::Legacy || use_ql_layout) ? 1U : 2U;
+    size_t payload_length = 1U;
+    for (size_t i = 0U; i < bit_count; ++i) {
+        payload_length += encodedExtDeviceSpecSize(bit_devices[i], compatibility_mode_) + val_size;
+    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     tx_buffer_[0] = static_cast<uint8_t>(bit_count);
     size_t offset = 1U;
-    size_t val_size = (compatibility_mode_ == CompatibilityMode::Legacy || use_ql_layout) ? 1U : 2U;
     for (size_t i = 0; i < bit_count; ++i) {
         size_t written = encodeExtDeviceSpec(bit_devices[i], compatibility_mode_, tx_buffer_ + offset, tx_capacity_ - offset);
         if (written == 0) { setError(Error::BufferTooSmall); return last_error_; }
@@ -4986,7 +5320,9 @@ Error SlmpClient::beginWriteRandomBitsExt(
         }
         offset += written + val_size;
     }
-    return startAsync(AsyncContext::Type::WriteRandomBitsExt, offset, now_ms, use_ql_layout);
+    return startAsync(
+        AsyncContext::Type::WriteRandomBitsExt, offset, now_ms,
+        0U, false, use_ql_layout);
 }
 
 Error SlmpClient::writeRandomBitsExt(const ExtDeviceSpec* bit_devices, const bool* bit_values, size_t bit_count) {
@@ -5030,7 +5366,8 @@ Error SlmpClient::beginRegisterMonitorDevices(
 
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
     size_t payload_length = 2U + ((word_count + dword_count) * spec_size);
-    if (tx_capacity_ < payload_length) { setError(Error::BufferTooSmall); return last_error_; }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
 
     tx_buffer_[0] = static_cast<uint8_t>(word_count);
     tx_buffer_[1] = static_cast<uint8_t>(dword_count);
@@ -5092,7 +5429,15 @@ Error SlmpClient::beginRegisterMonitorDevicesExt(
         return last_error_;
     }
 
-    if (tx_capacity_ < 2U) { setError(Error::BufferTooSmall); return last_error_; }
+    size_t payload_length = 2U;
+    for (size_t i = 0U; i < word_count; ++i) {
+        payload_length += encodedExtDeviceSpecSize(word_devices[i], compatibility_mode_);
+    }
+    for (size_t i = 0U; i < dword_count; ++i) {
+        payload_length += encodedExtDeviceSpecSize(dword_devices[i], compatibility_mode_);
+    }
+    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
+    if (capacity_error != Error::Ok) return capacity_error;
     tx_buffer_[0] = static_cast<uint8_t>(word_count);
     tx_buffer_[1] = static_cast<uint8_t>(dword_count);
     size_t offset = 2U;
@@ -5106,7 +5451,9 @@ Error SlmpClient::beginRegisterMonitorDevicesExt(
         if (written == 0) { setError(Error::BufferTooSmall); return last_error_; }
         offset += written;
     }
-    return startAsync(AsyncContext::Type::RegisterMonitorDevicesExt, offset, now_ms, use_ql_layout);
+    return startAsync(
+        AsyncContext::Type::RegisterMonitorDevicesExt, offset, now_ms,
+        0U, false, use_ql_layout);
 }
 
 Error SlmpClient::registerMonitorDevicesExt(
@@ -5120,8 +5467,8 @@ Error SlmpClient::registerMonitorDevicesExt(
 }
 
 Error SlmpClient::beginRunMonitorCycle(
-    uint16_t* word_values, uint16_t word_count,
-    uint32_t* dword_values, uint16_t dword_count,
+    uint16_t* word_values, size_t word_value_capacity, uint16_t word_count,
+    uint32_t* dword_values, size_t dword_value_capacity, uint16_t dword_count,
     uint32_t now_ms
 ) {
     Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::Monitor);
@@ -5139,18 +5486,29 @@ Error SlmpClient::beginRunMonitorCycle(
     if ((word_count > 0 && word_values == nullptr) || (dword_count > 0 && dword_values == nullptr)) {
         setError(Error::InvalidArgument); return last_error_;
     }
+    if (word_value_capacity < word_count || dword_value_capacity < dword_count) {
+        setError(Error::BufferTooSmall); return last_error_;
+    }
+    const size_t response_data_length =
+        static_cast<size_t>(word_count) * 2U + static_cast<size_t>(dword_count) * 4U;
+    const Error capacity_error = validateAsyncCapacity(0U, response_data_length);
+    if (capacity_error != Error::Ok) return capacity_error;
     async_ctx_.data.readRandom.word_values = word_values;
     async_ctx_.data.readRandom.word_count = word_count;
     async_ctx_.data.readRandom.dword_values = dword_values;
     async_ctx_.data.readRandom.dword_count = dword_count;
-    return startAsync(AsyncContext::Type::RunMonitorCycle, 0, now_ms);
+    return startAsync(
+        AsyncContext::Type::RunMonitorCycle, 0U, now_ms,
+        response_data_length);
 }
 
 Error SlmpClient::runMonitorCycle(
-    uint16_t* word_values, uint16_t word_count,
-    uint32_t* dword_values, uint16_t dword_count
+    uint16_t* word_values, size_t word_value_capacity, uint16_t word_count,
+    uint32_t* dword_values, size_t dword_value_capacity, uint16_t dword_count
 ) {
-    Error err = beginRunMonitorCycle(word_values, word_count, dword_values, dword_count, getTimeMs());
+    Error err = beginRunMonitorCycle(
+        word_values, word_value_capacity, word_count,
+        dword_values, dword_value_capacity, dword_count, getTimeMs());
     if (err != Error::Ok) return err;
     while (isBusy()) { update(getTimeMs()); }
     return last_error_;

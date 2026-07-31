@@ -100,7 +100,7 @@ class SocketTransport : public slmp::ITransport {
         std::snprintf(port_text, sizeof(port_text), "%u", static_cast<unsigned>(port));
 
         addrinfo hints = {};
-        hints.ai_family = AF_UNSPEC;
+        hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_STREAM;
         hints.ai_protocol = IPPROTO_TCP;
 
@@ -468,8 +468,8 @@ void testDelayedTimeout(const char* host, uint16_t port) {
     require(plc.connect(host, port));
 
     slmp::TypeNameInfo type_name = {};
-    require(plc.readTypeName(type_name) == slmp::Error::TransportError);
-    require(plc.lastError() == slmp::Error::TransportError);
+    require(plc.readTypeName(type_name) == slmp::Error::Timeout);
+    require(plc.lastError() == slmp::Error::Timeout);
     plc.close();
 }
 
@@ -522,7 +522,7 @@ void testForeignIdentityFloodDeadline(const char* host, uint16_t port) {
     require(plc.connect(host, port));
     slmp::TypeNameInfo type_name = {};
     const auto started_at = std::chrono::steady_clock::now();
-    require(plc.readTypeName(type_name) == slmp::Error::TransportError);
+    require(plc.readTypeName(type_name) == slmp::Error::Timeout);
     const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started_at
     ).count();

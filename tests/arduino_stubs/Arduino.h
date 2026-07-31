@@ -28,7 +28,21 @@ class IPAddress {
 
     bool fromString(const char* value) {
         value_ = value == nullptr ? "" : value;
-        return !value_.empty();
+        if (value_.empty() || value_.find(':') != std::string::npos) return false;
+        size_t start = 0U;
+        for (int part = 0; part < 4; ++part) {
+            const size_t end = part == 3 ? value_.size() : value_.find('.', start);
+            if (end == std::string::npos || end == start) return false;
+            unsigned int number = 0U;
+            for (size_t index = start; index < end; ++index) {
+                const char ch = value_[index];
+                if (ch < '0' || ch > '9') return false;
+                number = number * 10U + static_cast<unsigned int>(ch - '0');
+                if (number > 255U) return false;
+            }
+            start = end + 1U;
+        }
+        return start == value_.size() + 1U;
     }
 
     bool operator==(const IPAddress& other) const { return value_ == other.value_; }

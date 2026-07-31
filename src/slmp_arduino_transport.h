@@ -11,6 +11,7 @@
 
 #include <Arduino.h>
 #include <Client.h>
+#include <string.h>
 #if defined(ARDUINO_ARCH_ESP32)
 #include <WiFiClient.h>
 #include <lwip/sockets.h>
@@ -59,9 +60,13 @@ class ArduinoClientTransport : public ITransport {
     ArduinoClientTransport(::Client& client, TcpKeepAliveConfigurator keepalive_configurator)
         : client_(client), keepalive_configurator_(keepalive_configurator) {}
 
-    /** @brief Connect to PLC via TCP. */
+    /** @brief Connect to a numeric IPv4 PLC address via TCP. */
     bool connect(const char* host, uint16_t port) override {
-        if (client_.connect(host, port) != 1) {
+        if (host == nullptr || ::strchr(host, ':') != nullptr || port == 0U) {
+            return false;
+        }
+        IPAddress remote_ip;
+        if (!remote_ip.fromString(host) || client_.connect(remote_ip, port) != 1) {
             return false;
         }
         if (keepalive_configurator_ == nullptr ||
@@ -181,9 +186,9 @@ class ArduinoUdpTransport : public ITransport {
     explicit ArduinoUdpTransport(::UDP& udp, uint16_t local_port = 0)
         : udp_(udp), local_port_(local_port) {}
 
-    /** @brief Set a numeric remote IP address and begin listening on the local port. */
+    /** @brief Set a numeric IPv4 remote address and begin listening on the local port. */
     bool connect(const char* host, uint16_t port) override {
-        if (host == nullptr || port == 0U) {
+        if (host == nullptr || ::strchr(host, ':') != nullptr || port == 0U) {
             connected_ = false;
             return false;
         }

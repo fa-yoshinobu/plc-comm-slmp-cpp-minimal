@@ -51,7 +51,7 @@ public:
         static SocketRuntimeInit init;
 #endif
         addrinfo hints = {}, *res = nullptr;
-        hints.ai_family = AF_UNSPEC;
+        hints.ai_family = AF_INET;
         hints.ai_socktype = SOCK_STREAM;
         char port_str[8]; sprintf(port_str, "%u", port);
         if (getaddrinfo(host, port_str, &hints, &res) != 0) return false;

@@ -9,6 +9,11 @@
 
 The high-level layer is optional. Include `slmp_high_level.h` explicitly when you use helpers such as `slmp::highlevel::readTyped`.
 
+Every individual bit-write entry uses C++ `bool`, including direct, extended,
+random, typed, named, and bit-in-word operations. No numeric or string
+compatibility overload is provided. Packed bit-block words are a distinct
+wire-level input and remain `uint16_t` values.
+
 ## Setup
 
 This complete TCP setup creates the transport, buffers, `slmp::SlmpClient`, and profile configuration.
@@ -150,7 +155,7 @@ const slmp::DeviceAddress dwords[] = {slmp::dev::D(kProfile, slmp::dev::dec(200)
 err = plc.registerMonitorDevices(words, 1, dwords, 1);
 uint16_t wordValues[1] = {};
 uint32_t dwordValues[1] = {};
-err = plc.runMonitorCycle(wordValues, 1, dwordValues, 1);
+err = plc.runMonitorCycle(wordValues, 1, 1, dwordValues, 1, 1);
 
 const uint8_t testData[] = {'A', '1', 'B', '2', 'C', '3', 'D', '4'};
 uint8_t echo[sizeof(testData)] = {};
@@ -209,6 +214,66 @@ if (err == slmp::Error::PlcError) {
     }
 }
 ```
+
+## Timeout, close, and unknown write outcomes
+
+The transaction timeout is one absolute deadline starting immediately before
+the first transport `write()` attempt. Time spent after `begin*` and before the
+first `update()` therefore does not consume the transaction budget. Partial
+writes, response framing, discarded foreign
+routes or 4E serials, body reads, and decoding do not restart it. Expiration
+closes the transport generation. A later operation requires an explicit
+successful reconnect.
+
+`connect()` is a separate explicit operation. Its blocking bound and failure
+behavior belong to the selected `ITransport`; `setTimeoutMs()` controls the
+SLMP transaction after connection, not a portable connection deadline.
+
+A read that expires returns `slmp::Error::Timeout`. Closing an active read
+returns `slmp::Error::Closed`. If any byte of a state-changing request may have
+been sent and confirmation then fails, the result is
+`slmp::Error::OutcomeUnknown`; inspect `lastOutcomeUnknownReason()` for the
+machine-readable cause. The PLC may already contain the requested change, so
+never retry that operation automatically.
+
+```cpp
+const slmp::Error err = plc.writeOneWord(
+    slmp::dev::D(kProfile, slmp::dev::dec(100)), 1234);
+if (err == slmp::Error::OutcomeUnknown) {
+    const slmp::Error cause = plc.lastOutcomeUnknownReason();
+    // Reconnect and inspect the controlled process/PLC state before deciding
+    // whether another write is safe. Do not automatically resend here.
+    (void)cause;
+}
+```
+
+Only one request may be active. A second `begin*` call returns
+`slmp::Error::Busy` before changing the active request, frame, counters, output
+destination, or transport. High-level communicating helpers apply the same
+Busy-first rule. `connect()` likewise returns `false`, exposes
+`slmp::Error::Busy` through `lastError()`, and does not close or replace the
+active operation. Do not invoke one client from multiple threads; use a
+separate client, transport, and buffers per thread or task. Independent client
+instances can progress concurrently.
+
+## Fixed-buffer capacity contract
+
+Every operation proves all fixed capacities before request encoding, 4E serial
+allocation, request-state publication, or transport activity. SLMP Ethernet
+does not use byte escaping, so the TX worst case is the complete frame:
+`15 + command payload` bytes for 3E or `19 + command payload` bytes for 4E,
+subject also to the protocol/profile limit and
+`ITransport::maximumRequestFrameSize()`.
+
+The RX requirement is the frame prefix (`9` bytes for 3E or `13` for 4E), the
+two-byte end code, and the larger of the operation's maximum success data or
+the nine-byte PLC error-information area. Caller-owned output arrays have an
+independent element capacity. `runMonitorCycle` therefore requires explicit
+word and DWord output capacities, and `readRandomLabels` requires
+`maximum_response_data_bytes` because label value sizes are not derivable from
+the request. A capacity failure returns `BufferTooSmall`; a protocol, profile,
+point-count, or wire-field limit returns `InvalidArgument`. Neither result
+sends or partially publishes a request.
 
 ## Read a single value
 
@@ -446,9 +511,18 @@ void loop() {
 
 ## Device range catalog
 
-`slmp::highlevel::readDeviceRangeCatalogForPlcProfile` reads live device range bounds for one explicit profile. It requires your selected PLC profile and does not auto-discover the PLC profile.
+`slmp::highlevel::readDeviceRangeCatalogForPlcProfile` reads live device range bounds while asserting one explicit profile. The requested profile must exactly equal `SlmpClient::plcProfile()`, including unit-specific identities; sharing a base family is not enough. A mismatch returns `InvalidArgument` before any transport write. The API does not auto-discover the PLC profile.
 The catalog is for diagnostics and application-layer validation. Normal read/write helpers do not use it to reject addresses by configured upper bound before sending a request.
 The source rules for this catalog are maintained in the shared [SLMP device ranges](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/profile-reference/device-ranges/) reference.
+
+For profiles requiring live `Z`/`ZR` range probes, this function is an explicit
+read-only aggregate. It validates and snapshots the complete profile, rule, and
+bounded probe decision plan before its first request, then owns one synchronous
+client turn. The catalog keeps the declared device-row order but is non-atomic:
+PLC state can change between probe requests. Expected PLC NG responses delimit
+a readable range. Timeout, transport, protocol, lifecycle, or local-validation
+failure stops immediately and leaves the caller's `catalog` unchanged; partial
+entries are never published.
 
 ```cpp
 #include <Arduino.h>
@@ -548,6 +622,16 @@ serial allocation and are never truncated or split automatically. Every custom t
 implement `ITransport::maximumRequestFrameSize()`: datagram transports return their complete-frame
 ceiling, while stream transports return `static_cast<size_t>(-1)` because the SLMP field limit still
 applies.
+
+All low-level request methods and named operations are single-request APIs and
+never aggregate or split work. An application that intentionally issues
+multiple requests owns their order, coherence, errors, and any
+`OutcomeUnknown` result. `writeBitInWord` explicitly performs a read followed
+by a write. Address-form `writeTyped` uses that same two-request behavior when
+its address contains `.bit`; its other address forms remain single-request.
+Both bit-in-word entry points are non-atomic with respect to PLC logic or
+another controller, never retry automatically, and never split a
+caller-supplied write collection.
 
 ## Traffic statistics
 

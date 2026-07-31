@@ -6,6 +6,7 @@
  * suitable for resource-constrained ESP32/RP2040-class embedded systems.
  *
  * Design intent:
+ * - require strict ISO C++17 without compiler extensions
  * - keep the core API deterministic and buffer-oriented
  * - require caller-owned buffers instead of hidden heap allocation
  * - expose both blocking and cooperative non-blocking flows
@@ -54,11 +55,14 @@ enum class Error : uint8_t {
     UnsupportedDevice,      ///< The requested device code is not supported by this library or target PLC.
     BufferTooSmall,         ///< Provided buffer capacity is insufficient for request or response.
     NotConnected,           ///< Transport layer is not connected.
-    TransportError,         ///< Error occurred in the transport layer (e.g., TCP timeout, UDP loss).
+    Timeout,                ///< The configured absolute transaction deadline expired.
+    Closed,                 ///< The active operation was interrupted by local close().
+    TransportError,         ///< A non-timeout transport I/O failure occurred.
     ProtocolError,          ///< Malformed packet or protocol violation detected.
     PlcError,               ///< PLC returned a non-zero end code (use @ref SlmpClient::lastEndCode to get details).
     ProfileFeatureBlocked,  ///< Strict PLC profile guard blocked a feature before transport.
     Busy,                   ///< An asynchronous operation is already in progress.
+    OutcomeUnknown,         ///< A state-changing request may have reached the PLC, but confirmation failed.
 };
 
 /**
@@ -240,8 +244,8 @@ struct DeviceBlockRead {
  */
 struct DeviceBlockWrite {
     DeviceAddress device;   ///< Starting device address.
-    const uint16_t* values; ///< Pointer to word values to write.
-    uint16_t points;        ///< Number of points to write.
+    const uint16_t* values; ///< Pointer to 16-bit block-point values; bit blocks pack 16 devices per element.
+    uint16_t points;        ///< Number of 16-bit block points to write.
 };
 
 /**
@@ -393,12 +397,15 @@ constexpr DeviceBlockRead blockRead(DeviceAddress device, uint16_t points) {
 /**
  * @brief Create a contiguous block-write descriptor.
  * @param device First device in the block.
- * @param values Caller-owned word values in PLC order.
- * @param points Number of points to write from @p values.
+ * @param values Caller-owned 16-bit block-point values in PLC order.
+ * @param points Number of 16-bit block points to write from @p values.
  * @return Descriptor suitable for @ref SlmpClient::writeBlock and related APIs.
  *
- * @note Bit-block writes also use word-sized values. Each element should be
- * either `0` or `1` when targeting bit devices.
+ * @note For bit-block writes, each `uint16_t` element is one packed block point
+ * representing 16 consecutive bit devices. Every bit pattern from `0x0000`
+ * through `0xFFFF` is valid and is serialized little-endian without boolean
+ * normalization. This differs from direct and random bit writes, which accept
+ * one `bool` value per device.
  */
 constexpr DeviceBlockWrite blockWrite(DeviceAddress device, const uint16_t* values, uint16_t points) {
     return {device, values, points};
@@ -616,7 +623,15 @@ class ITransport {
   public:
     virtual ~ITransport() = default;
 
-    /** @brief Connect to host. */
+    /**
+     * @brief Connect to an IPv4 host.
+     *
+     * IPv6 is unsupported. Implementations may accept an IPv4 literal or a
+     * hostname, but hostname resolution must select IPv4 only and must never
+     * fall back to IPv6. This explicit operation is outside the SLMP
+     * transaction deadline; the implementation owns and documents its
+     * connection blocking bound.
+     */
     virtual bool connect(const char* host, uint16_t port) = 0;
     /** @brief Close connection. */
     virtual void close() = 0;
@@ -636,9 +651,9 @@ class ITransport {
     /** @brief Block until exact length is read. */
     virtual bool readExact(uint8_t* data, size_t length, uint32_t timeout_ms) = 0;
 
-    /** @brief Non-blocking write. */
+    /** @brief Non-blocking write; must return promptly so the client can enforce its absolute deadline. */
     virtual size_t write(const uint8_t* data, size_t length) = 0;
-    /** @brief Non-blocking read. */
+    /** @brief Non-blocking read; must return promptly so the client can enforce its absolute deadline. */
     virtual size_t read(uint8_t* data, size_t length) = 0;
     /** @brief Check pending read data length. */
     virtual size_t available() = 0;
@@ -687,6 +702,12 @@ class ITransport {
  *     }
  * }
  * @endcode
+ *
+ * Each low-level operation emits at most one SLMP request and never splits or
+ * retries automatically. The client preflights its complete request frame,
+ * maximum response frame, and caller output capacity before encoding or
+ * transport activity. Only one operation may be active per instance;
+ * same-instance cross-thread invocation is unsupported.
  */
 class SlmpClient {
   public:
@@ -712,9 +733,13 @@ class SlmpClient {
 
     /**
      * @brief Connect the configured transport to one PLC endpoint.
-     * @param host PLC IP address or hostname.
+     * @param host PLC IPv4 address or hostname resolved by the transport to IPv4 only.
      * @param port SLMP TCP or UDP port such as 1025.
-     * @return True when the underlying transport reports a successful connect.
+     * @return True when the underlying transport reports a successful IPv4 connect.
+     * IPv6 literals are rejected before the transport is called.
+     * The transport owns any connection deadline; @ref setTimeoutMs controls
+     * only an SLMP transaction after connection. An active client returns
+     * false and exposes @ref Error::Busy through @ref lastError.
      *
      * Call this once before using the synchronous helper API such as
      * @ref readWords, @ref readOneDWord, or @ref writeOneFloat32.
@@ -778,6 +803,14 @@ class SlmpClient {
 
     /** @brief Get the error code from the last operation. */
     Error lastError() const;
+    /**
+     * @brief Return the machine-readable cause retained for @ref Error::OutcomeUnknown.
+     *
+     * Returns @ref Error::Ok unless @ref lastError is
+     * @ref Error::OutcomeUnknown. An outcome-unknown result must never be
+     * retried automatically; inspect the affected PLC state first.
+     */
+    Error lastOutcomeUnknownReason() const;
     /** @brief Get the PLC-specific end code from the last operation. Valid if lastError() is @ref Error::PlcError. */
     uint16_t lastEndCode() const;
     /** @brief Return true when the last PLC error included a structured 9-byte error information block. */
@@ -977,10 +1010,16 @@ class SlmpClient {
      * @ref registerMonitorDevices or @ref registerMonitorDevicesExt.
      * The combined count must be nonzero and within the active profile's
      * monitor-registration limit.
+     * @param word_values Destination for registered word-device values.
+     * @param word_value_capacity Number of uint16_t elements available in word_values.
+     * @param word_count Expected registered word-device count.
+     * @param dword_values Destination for registered DWord-device values.
+     * @param dword_value_capacity Number of uint32_t elements available in dword_values.
+     * @param dword_count Expected registered DWord-device count.
      */
     Error runMonitorCycle(
-        uint16_t* word_values, uint16_t word_count,
-        uint32_t* dword_values, uint16_t dword_count
+        uint16_t* word_values, size_t word_value_capacity, uint16_t word_count,
+        uint32_t* dword_values, size_t dword_value_capacity, uint16_t dword_count
     );
 
     // --- Profile probing ---
@@ -1127,8 +1166,8 @@ class SlmpClient {
     );
     /** @brief Start async RunMonitorCycle. */
     Error beginRunMonitorCycle(
-        uint16_t* word_values, uint16_t word_count,
-        uint32_t* dword_values, uint16_t dword_count,
+        uint16_t* word_values, size_t word_value_capacity, uint16_t word_count,
+        uint32_t* dword_values, size_t dword_value_capacity, uint16_t dword_count,
         uint32_t now_ms
     );
     /** @brief Start async ReadBlock. */
@@ -1359,18 +1398,23 @@ class SlmpClient {
      * @param out Output buffer for results.
      * @param out_capacity Capacity of out buffer.
      * @param out_count Receives the number of results written.
+     * @param maximum_response_data_bytes Maximum encoded label-result data accepted for this request,
+     *        including the result-count field and each result's length/type fields and value bytes.
+     *        The client uses this bound to prove receive-buffer capacity before transmission.
      * @param abbrevs Optional abbreviation labels.
      * @param abbrev_count Number of abbreviation labels.
      */
     Error readRandomLabels(
         const LabelName* labels, size_t label_count,
         LabelRandomReadResult* out, size_t out_capacity, size_t* out_count,
+        size_t maximum_response_data_bytes,
         const LabelName* abbrevs = nullptr, size_t abbrev_count = 0
     );
     /** @brief Start async readRandomLabels. */
     Error beginReadRandomLabels(
         const LabelName* labels, size_t label_count,
         LabelRandomReadResult* out, size_t out_capacity, size_t* out_count,
+        size_t maximum_response_data_bytes,
         const LabelName* abbrevs, size_t abbrev_count,
         uint32_t now_ms
     );
@@ -1408,6 +1452,7 @@ class SlmpClient {
             SelfTest, ClearError, PasswordUnlock, PasswordLock,
             // Extended operations
             ReadLongTimer,          ///< Reads LTN/LSTN words and decodes to LongTimerResult[]
+            ReadLongTimerStates,    ///< Reads LTN/LSTN words and projects contact/coil states.
             ReadModuleBufWords,     ///< Extended device read (module buffer), word subcommand (0x0080/0x0082)
             WriteModuleBufWords,    ///< Extended device write (module buffer), word subcommand (0x0080/0x0082)
             ReadModuleBufBits,      ///< Extended device read (module buffer), bit subcommand (0x0081/0x0083)
@@ -1450,6 +1495,7 @@ class SlmpClient {
                 size_t bit_block_count;
             } writeBlock;
             struct { LongTimerResult* out; uint16_t points; } readLongTimer;
+            struct { bool* out; uint16_t points; bool contacts; } readLongTimerStates;
             struct {
                 size_t requested_count;
                 LabelArrayReadResult* out;
@@ -1469,11 +1515,28 @@ class SlmpClient {
         AsyncContext::Type type,
         size_t payload_length,
         uint32_t now_ms,
+        size_t maximum_success_response_data_length = 0U,
+        bool no_response = false,
         bool extended_ql_layout = false
+    );
+    Error validateAsyncCapacity(
+        size_t payload_length,
+        size_t maximum_success_response_data_length,
+        bool no_response = false
     );
     void completeAsync();
     bool responseIdentityMatchesRequest() const;
+    bool activeOperationChangesState() const;
+    bool activeFailureCanBeOutcomeUnknown(Error error) const;
     Error ensureBeginIdle() const;
+    Error readLongTimerStates(
+        int head_no,
+        int points,
+        bool* out,
+        size_t capacity,
+        bool retentive,
+        bool contacts
+    );
     void resetAsyncState();
 
     Error request(
@@ -1506,6 +1569,7 @@ class SlmpClient {
     uint32_t timeout_ms_;
     uint16_t serial_;
     Error last_error_;
+    Error last_outcome_unknown_reason_;
     uint16_t last_end_code_;
     SlmpErrorInfo last_error_info_;
     ProfileFeatureErrorInfo last_profile_feature_error_info_;
@@ -1520,6 +1584,9 @@ class SlmpClient {
     State state_;
     size_t bytes_transferred_;
     uint32_t request_started_ms_;
+    bool request_deadline_started_;
+    bool request_may_have_been_sent_;
+    size_t maximum_success_response_data_length_;
     AsyncContext async_ctx_;
 };
 

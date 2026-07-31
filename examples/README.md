@@ -14,7 +14,7 @@ Use only test addresses that are safe for your PLC program before you run any wr
 | `esp32_devkitc_high_level` | `pio run -e esp32-devkitc-high-level -t upload` | Uploads the high-level `slmp::highlevel` TCP example to ESP32-DevKitC. |
 | `esp32_devkitc_polling_reconnect` | `pio run -e esp32-devkitc-polling-reconnect -t upload` | Uploads the read-only UDP polling reconnect example to ESP32-DevKitC. |
 | `wiznet_w6300_evb_pico2_polling_reconnect` | `pio run -e wiznet-w6300-evb-pico2-polling-reconnect -t upload` | Uploads the read-only UDP polling reconnect example to W6300-EVB-Pico2. |
-| `high_level_snapshot` | `g++ -std=c++17 -Isrc examples/high_level_snapshot/high_level_snapshot.cpp src/slmp_minimal.cpp src/slmp_high_level.cpp -o high_level_snapshot` | Host compile-only sample; it does not have a PlatformIO upload target. |
+| `high_level_snapshot` | `g++ -std=c++17 -pedantic-errors -Isrc examples/high_level_snapshot/high_level_snapshot.cpp src/slmp_minimal.cpp src/slmp_error_codes.cpp src/slmp_high_level.cpp -o high_level_snapshot` | Host compile-only sample; it does not have a PlatformIO upload target. |
 
 Optional TCP-only size comparison builds:
 

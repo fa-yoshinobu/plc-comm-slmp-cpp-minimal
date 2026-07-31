@@ -16,7 +16,7 @@ from pathlib import Path
 
 
 MEMBER_ORDER = ("define", "typedef", "enum", "variable", "function", "friend")
-COMPOUND_ORDER = ("namespace", "class", "struct", "union")
+COMPOUND_ORDER = ("group", "namespace", "class", "struct", "union")
 
 
 @dataclass
@@ -411,6 +411,7 @@ def member_group_title(kind: str, *, class_member: bool) -> str:
 
 def render_compound(compound: Compound) -> list[str]:
     title_kind = {
+        "group": "API Group",
         "namespace": "Namespace",
         "class": "Class",
         "struct": "Struct",
@@ -450,6 +451,7 @@ def render_markdown(title: str, inputs: list[Path], compounds: list[Compound]) -
         "",
         "This file is generated from Doxygen XML for the public C++ headers.",
         "Do not edit it manually; run `scripts/generate_api_reference.py` instead.",
+        "The public API requires strict ISO C++17 without compiler extensions.",
         "",
         "## Header Inputs",
         "",
@@ -468,6 +470,7 @@ def render_markdown(title: str, inputs: list[Path], compounds: list[Compound]) -
         if not group:
             continue
         group_title = {
+            "group": "API Groups",
             "namespace": "Namespaces",
             "class": "Classes",
             "struct": "Structs",

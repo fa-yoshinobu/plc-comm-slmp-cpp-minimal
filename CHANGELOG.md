@@ -17,10 +17,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Release: Aligned artifact roles so the registry package contains consumer runtime, native API metadata, license, README, and ecosystem-native examples where applicable while excluding repository tests and maintainer tooling; the GitHub source archive retains tracked non-hardware validation and maintainer inputs.
 ### BREAKING
 
+- Library: Added dedicated `Error::Timeout`, `Error::Closed`, and `Error::OutcomeUnknown` classifications. A state-changing request that may have been transmitted but cannot be confirmed returns `OutcomeUnknown`, with `lastOutcomeUnknownReason()` retaining the timeout, close, transport, protocol, or buffer cause; callers must inspect PLC state and must not retry automatically.
+- Library: `connect()` now rejects an active client without closing or replacing its in-flight request, and a concurrent `begin*` rejection leaves the active request's public error state unchanged.
+- Library: The core rejects IPv6 literals before transport connection, and supplied Arduino TCP/UDP transports require numeric IPv4 literals. The `ITransport` contract is IPv4-only; hostname-capable custom transports must resolve and connect only to IPv4.
 - Library: Array label lengths now use the SLMP bit/byte logical-length contract and two-byte wire padding. Zero logical lengths, non-exact array write buffers, and zero or odd random-label write buffers are rejected before transport.
 - Library: Requests that exceed the 16-bit SLMP data-length field or the transport's complete-frame ceiling are rejected before send and 4E serial allocation. Every `ITransport` implementation must now declare its complete-frame ceiling through `maximumRequestFrameSize()`; the supplied Arduino UDP adapter reports the IPv4 datagram ceiling.
+- Library: Every fixed-capacity request now preflights the complete TX frame, maximum success-or-PLC-error RX frame, and independent caller output capacity before encoding or request-state mutation. `readRandomLabels` now requires `maximum_response_data_bytes`; `runMonitorCycle` now requires word and DWord output capacities.
+- Library: The transaction deadline now begins immediately before the first transport write attempt, so admission-to-first-update delay no longer consumes it. The same absolute deadline still covers every partial TX/RX, correlation, and decode phase and retires the transport on expiry.
+- Library: Communicating high-level helpers now reject an already-active client with `Error::Busy` before parsing or modifying caller output. Same-client cross-thread use is unsupported; independent clients remain independent.
+- Library: The explicit read-only device-range evidence aggregate now prevalidates its complete profile/rule/bounded-probe plan, preserves declared catalog order, propagates intermediate non-PLC errors, and publishes the catalog only after complete success. Expected PLC NG probe responses continue to delimit readable ranges.
+- Library: Public device requests now reject undefined `DeviceCode` enum values before transport instead of allowing their numeric value to be truncated into a legacy device specification.
+
+### Contract audit
+
+- Tooling: Added a strict ISO C++17 CMake contract with extensions disabled, standalone compilation for every public header, pedantic host evidence, and one effective `-std=c++17` selection across PlatformIO metadata.
+- CI: Host sources, tests, public headers, examples, CMake consumers, and supported PlatformIO environments now compile against the same C++17 contract.
+- Library: Audited every profile-bound device API and the explicit-profile live catalog assertion: exact canonical identity, including unit-specific profiles, must equal the client profile before request construction or transport activity.
+- Tests: Added explicit-profile catalog mismatch coverage proving rejection without transport writes or unit-to-base profile reduction.
+- Library: Audited every direct, extended, random, named, typed, and bit-in-word write entry: individual bit values remain C++ `bool` values with no numeric, string, or compatibility overload. Packed bit-block words remain a separate `uint16_t` wire-level API.
+- Documentation: The generated API reference now includes Doxygen API groups and their public high-level free functions, and distinguishes single-request operations, the read-only device-range aggregate, and both entries to the two-request non-atomic bit-in-word update behavior.
+- Docs: Corrected `blockWrite` documentation to state that each bit-block point is an unchanged packed `uint16_t` for 16 consecutive bit devices, not a `0`/`1` scalar.
+- Tests: Added API-generator regression coverage for Doxygen group rendering, required high-level symbols, and their request-count and atomicity classifications.
+- CI: Hardened the PlatformIO artifact gate to require every public header/source and all five ecosystem examples, reject repository/build/credential material, and compile from the actual packed tarball. Recursive manifest exclusions now prevent local CMake/MSVC `build/` outputs from entering the package.
 
 ### Changed
 
@@ -31,11 +52,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Library: Array label reads now accept the documented six-bit/two-byte response shape and reject count, unit, logical-length, truncation, and trailing-data mismatches. Random label reads reject zero or odd result lengths while preserving unknown data type IDs and spare values.
 - Library: Enforced command-payload limits of 65,529 bytes for stream transports, 65,492 bytes for Arduino UDP 3E, and 65,488 bytes for Arduino UDP 4E without truncation or automatic splitting.
+- Library: Named-address parsing now rejects decimal, hexadecimal, and iQ-F octal values above `uint32_t` instead of wrapping them during accumulation.
+- Library: Direct and module-access bit reads now require the exact packed-byte count and reject any used nibble other than `0` or `1`.
+- Library: Type-name responses shorter than the fixed 16-byte model field and long-timer responses with trailing data are now rejected without mutating caller output.
+- Library: Multi-point long-timer coil/contact projections now decode directly from the response instead of reusing the receive buffer as a `LongTimerResult` array, which could overwrite later response points.
 
 ### Tests
 
+- Tests: Added pre-send versus post-send timeout, read versus state-changing outcome, local-close, concurrent admission, and MSVC Release CMake regressions for the machine-readable error contract.
+- Tests: Added core and Arduino transport rejection for IPv6, IPv4 hostname delegation, and IPv4-only socket resolver coverage.
 - Tests: Added host-side bit and byte boundary vectors, pre-transport validation checks, and malformed label-response coverage.
 - Tests: Added stream/UDP 3E/4E payload boundaries, frame/serial preservation on rejection, and aggregate limits for all four label request builders.
+- Tests: Added host regressions for address overflow, undefined device codes, exact packed-bit decoding, fixed type-name length, and fixed long-timer response length.
+- Tests: Added exact-capacity and one-byte-short TX/RX boundaries, maximum-point response decoding, random-label response bounds, Busy-first high-level output preservation, independent-client progress, delayed first-write deadlines, and multi-point long-timer projection regressions.
+- Tests: Added device-range aggregate request-order and intermediate transport-failure coverage proving all-or-error output with no partial catalog publication.
 
 ## [4.0.1] - 2026-07-29
 

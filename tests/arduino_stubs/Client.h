@@ -4,9 +4,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+class IPAddress;
+
 class Client {
   public:
     virtual ~Client() = default;
+    virtual int connect(IPAddress ip, uint16_t port) = 0;
     virtual int connect(const char* host, uint16_t port) = 0;
     virtual void stop() = 0;
     virtual uint8_t connected() = 0;

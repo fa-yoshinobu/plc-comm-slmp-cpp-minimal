@@ -9,6 +9,7 @@ Use this page to make your first SLMP read and write from an ESP32/RP2040-class 
 | Need | Detail |
 | --- | --- |
 | Build system | PlatformIO or Arduino IDE with ESP32/RP2040 board support. |
+| C++ language | Strict ISO C++17; GNU extensions and C++20-only syntax are unsupported. |
 | Network stack | A board or shield that provides a `WiFiClient` or `EthernetClient` compatible TCP client. |
 | PLC endpoint | Your PLC is reachable at `192.168.250.100`; TCP uses port `1025`, and UDP uses port `1035`. |
 | Register for testing | A safe word register such as `D100:U` for reads and a test-only word such as `D9000:U` for writes. |
