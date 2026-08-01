@@ -156,7 +156,6 @@ enum class BatchKind : uint8_t {
     Word,       ///< Read through batched random word access.
     Dword,      ///< Read through batched random dword access.
     BitInWord,  ///< Read one bit from a batched word value.
-    LongTimer,  ///< Long-family route; rejected by the single-request named-read contract.
 };
 
 /**
@@ -568,6 +567,11 @@ Error writeBitInWord(SlmpClient& client, const char* device, int bit_index, bool
  * Batchable word and dword devices are deduplicated automatically, so
  * requesting `D100:U`, `D100:S`, and `D100.3` results in one word-device entry
  * in the compiled plan.
+ *
+ * Compilation applies the Random Read limit for @p family's canonical default
+ * compatibility mode. @ref readNamed revalidates the effective client mode
+ * before transport, so a manually overridden compatibility mode can reject a
+ * plan that was valid for the profile default.
  *
  * @param addresses Caller-provided high-level addresses.
  * @param family Explicit PLC profile used to parse every address.

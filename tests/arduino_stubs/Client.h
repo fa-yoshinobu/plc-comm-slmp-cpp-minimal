@@ -14,6 +14,7 @@ class Client {
     virtual void stop() = 0;
     virtual uint8_t connected() = 0;
     virtual size_t write(const uint8_t* data, size_t length) = 0;
+    virtual int availableForWrite() = 0;
     virtual int read(uint8_t* data, size_t length) = 0;
     virtual int available() = 0;
 };

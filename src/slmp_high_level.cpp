@@ -25,7 +25,6 @@ struct DeviceMeta {
     const char* name;
     DeviceCode code;
     uint8_t radix;
-    bool bit_unit;
     bool batchable_word;
 };
 
@@ -169,47 +168,47 @@ struct LongReadAccess {
 };
 
 static const DeviceMeta kDeviceMetas[] = {
-    {"LSTS", DeviceCode::LSTS, 10U, true, false},
-    {"LSTC", DeviceCode::LSTC, 10U, true, false},
-    {"LSTN", DeviceCode::LSTN, 10U, false, true},
-    {"LTS", DeviceCode::LTS, 10U, true, false},
-    {"LTC", DeviceCode::LTC, 10U, true, false},
-    {"LTN", DeviceCode::LTN, 10U, false, true},
-    {"LCS", DeviceCode::LCS, 10U, true, false},
-    {"LCC", DeviceCode::LCC, 10U, true, false},
-    {"LCN", DeviceCode::LCN, 10U, false, true},
-    {"STS", DeviceCode::STS, 10U, true, false},
-    {"STC", DeviceCode::STC, 10U, true, false},
-    {"STN", DeviceCode::STN, 10U, false, true},
-    {"SM", DeviceCode::SM, 10U, true, false},
-    {"SD", DeviceCode::SD, 10U, false, true},
-    {"DX", DeviceCode::DX, 16U, true, false},
-    {"DY", DeviceCode::DY, 16U, true, false},
-    {"TS", DeviceCode::TS, 10U, true, false},
-    {"TC", DeviceCode::TC, 10U, true, false},
-    {"TN", DeviceCode::TN, 10U, false, true},
-    {"CS", DeviceCode::CS, 10U, true, false},
-    {"CC", DeviceCode::CC, 10U, true, false},
-    {"CN", DeviceCode::CN, 10U, false, true},
-    {"SB", DeviceCode::SB, 16U, true, false},
-    {"SW", DeviceCode::SW, 16U, false, true},
-    {"ZR", DeviceCode::ZR, 10U, false, true},
-    {"RD", DeviceCode::RD, 10U, false, true},
-    {"HG", DeviceCode::HG, 10U, false, false},
-    {"LZ", DeviceCode::LZ, 10U, false, true},
-    {"X", DeviceCode::X, 16U, true, false},
-    {"Y", DeviceCode::Y, 16U, true, false},
-    {"M", DeviceCode::M, 10U, true, false},
-    {"L", DeviceCode::L, 10U, true, false},
-    {"F", DeviceCode::F, 10U, true, false},
-    {"V", DeviceCode::V, 10U, true, false},
-    {"B", DeviceCode::B, 16U, true, false},
-    {"S", DeviceCode::S, 10U, true, false},
-    {"D", DeviceCode::D, 10U, false, true},
-    {"W", DeviceCode::W, 16U, false, true},
-    {"Z", DeviceCode::Z, 10U, false, true},
-    {"R", DeviceCode::R, 10U, false, true},
-    {"G", DeviceCode::G, 10U, false, false},
+    {"LSTS", DeviceCode::LSTS, 10U, false},
+    {"LSTC", DeviceCode::LSTC, 10U, false},
+    {"LSTN", DeviceCode::LSTN, 10U, true},
+    {"LTS", DeviceCode::LTS, 10U, false},
+    {"LTC", DeviceCode::LTC, 10U, false},
+    {"LTN", DeviceCode::LTN, 10U, true},
+    {"LCS", DeviceCode::LCS, 10U, false},
+    {"LCC", DeviceCode::LCC, 10U, false},
+    {"LCN", DeviceCode::LCN, 10U, true},
+    {"STS", DeviceCode::STS, 10U, false},
+    {"STC", DeviceCode::STC, 10U, false},
+    {"STN", DeviceCode::STN, 10U, true},
+    {"SM", DeviceCode::SM, 10U, false},
+    {"SD", DeviceCode::SD, 10U, true},
+    {"DX", DeviceCode::DX, 16U, false},
+    {"DY", DeviceCode::DY, 16U, false},
+    {"TS", DeviceCode::TS, 10U, false},
+    {"TC", DeviceCode::TC, 10U, false},
+    {"TN", DeviceCode::TN, 10U, true},
+    {"CS", DeviceCode::CS, 10U, false},
+    {"CC", DeviceCode::CC, 10U, false},
+    {"CN", DeviceCode::CN, 10U, true},
+    {"SB", DeviceCode::SB, 16U, false},
+    {"SW", DeviceCode::SW, 16U, true},
+    {"ZR", DeviceCode::ZR, 10U, true},
+    {"RD", DeviceCode::RD, 10U, true},
+    {"HG", DeviceCode::HG, 10U, false},
+    {"LZ", DeviceCode::LZ, 10U, true},
+    {"X", DeviceCode::X, 16U, false},
+    {"Y", DeviceCode::Y, 16U, false},
+    {"M", DeviceCode::M, 10U, false},
+    {"L", DeviceCode::L, 10U, false},
+    {"F", DeviceCode::F, 10U, false},
+    {"V", DeviceCode::V, 10U, false},
+    {"B", DeviceCode::B, 16U, false},
+    {"S", DeviceCode::S, 10U, false},
+    {"D", DeviceCode::D, 10U, true},
+    {"W", DeviceCode::W, 16U, true},
+    {"Z", DeviceCode::Z, 10U, true},
+    {"R", DeviceCode::R, 10U, true},
+    {"G", DeviceCode::G, 10U, false},
 };
 
 static bool isSpaceChar(char ch) {
@@ -418,7 +417,7 @@ static WriteRoute resolveWriteRoute(const AddressSpec& spec) {
 }
 
 static bool normalizeRequestedType(const DeviceMeta& meta, ValueType& type) {
-    if (meta.bit_unit) {
+    if (isBitDeviceCode(meta.code)) {
         return type == ValueType::Bit;
     }
     if (type == ValueType::Bit) {
@@ -1595,7 +1594,7 @@ static Error parseAddressSpecImpl(const char* address, const PlcProfile* family,
         const DeviceMeta* meta = nullptr;
         const Error err = parseDeviceOnly(text.substr(0, dot).c_str(), device, &meta, family);
         if (err != Error::Ok) return err;
-        if (meta->bit_unit) return Error::InvalidArgument;
+        if (isBitDeviceCode(meta->code)) return Error::InvalidArgument;
 
         const std::string bit_text = trimAscii(text.substr(dot + 1U).c_str());
         uint32_t bit_index = 0U;
@@ -1625,7 +1624,7 @@ static Error formatAddressSpecImpl(const AddressSpec& spec, const PlcProfile* fa
     if (family == nullptr && requiresExplicitPlcProfile(*meta)) return Error::InvalidArgument;
 
     if (spec.bit_index >= 0) {
-        if (meta->bit_unit || spec.type != ValueType::Bit) return Error::InvalidArgument;
+        if (isBitDeviceCode(meta->code) || spec.type != ValueType::Bit) return Error::InvalidArgument;
     } else {
         ValueType normalized_type = spec.type;
         if (!normalizeRequestedType(*meta, normalized_type)) return Error::InvalidArgument;
@@ -1774,7 +1773,7 @@ static Error writeBitInWordImpl(SlmpClient& client, const PlcProfile* family, co
     const DeviceMeta* meta = nullptr;
     Error err = parseDeviceOnly(device, base, &meta, family);
     if (err != Error::Ok) return err;
-    if (meta->bit_unit) return Error::InvalidArgument;
+    if (isBitDeviceCode(meta->code)) return Error::InvalidArgument;
 
     uint16_t word = 0U;
     err = client.readOneWord(base, word);
@@ -1859,11 +1858,10 @@ static Error writeTypedImpl(SlmpClient& client, const PlcProfile* family, const 
 
 static Error compileReadPlanImpl(const std::vector<std::string>& addresses, const PlcProfile* family, ReadPlan& out) {
     if (family == nullptr || !isSpecifiedPlcProfile(*family)) return Error::InvalidArgument;
-    out.profile = *family;
-    out.entries.clear();
-    out.word_devices.clear();
-    out.dword_devices.clear();
-    out.entries.reserve(addresses.size());
+    if (addresses.empty()) return Error::InvalidArgument;
+    ReadPlan compiled;
+    compiled.profile = *family;
+    compiled.entries.reserve(addresses.size());
 
     for (size_t i = 0; i < addresses.size(); ++i) {
         AddressSpec spec{};
@@ -1888,35 +1886,43 @@ static Error compileReadPlanImpl(const std::vector<std::string>& addresses, cons
         if (spec.bit_index >= 0) {
             if (meta->batchable_word) {
                 kind = BatchKind::BitInWord;
-                if (!containsDevice(out.word_devices, spec.device)) out.word_devices.push_back(spec.device);
+                if (!containsDevice(compiled.word_devices, spec.device)) compiled.word_devices.push_back(spec.device);
             }
-        } else if (getLongReadAccess(spec.device.code(), long_read)) {
-            kind = BatchKind::LongTimer;
-        } else if (meta->bit_unit && spec.type == ValueType::Bit) {
+        } else if (getLongReadAccess(spec.device.code(), long_read) &&
+                   !isRandomDwordScalarDevice(spec.device.code())) {
+            return Error::InvalidArgument;
+        } else if (isBitDeviceCode(meta->code) && spec.type == ValueType::Bit) {
             DeviceAddress word_device{spec.device.profile(), DeviceCode::D, 0U};
             int bit_index = -1;
             if (plainBitWordRead(spec.device, word_device, bit_index)) {
                 kind = BatchKind::BitInWord;
                 plan_spec.device = word_device;
                 plan_spec.bit_index = bit_index;
-                if (!containsDevice(out.word_devices, word_device)) out.word_devices.push_back(word_device);
+                if (!containsDevice(compiled.word_devices, word_device)) compiled.word_devices.push_back(word_device);
             }
-        } else if (!meta->bit_unit && meta->batchable_word) {
+        } else if (isWordDeviceCode(meta->code) && meta->batchable_word) {
             if (valueTypeUsesDword(spec.type)) {
                 kind = BatchKind::Dword;
-                if (!containsDevice(out.dword_devices, spec.device)) out.dword_devices.push_back(spec.device);
+                if (!containsDevice(compiled.dword_devices, spec.device)) compiled.dword_devices.push_back(spec.device);
             } else {
                 kind = BatchKind::Word;
-                if (!containsDevice(out.word_devices, spec.device)) out.word_devices.push_back(spec.device);
+                if (!containsDevice(compiled.word_devices, spec.device)) compiled.word_devices.push_back(spec.device);
             }
         }
+        if (kind == BatchKind::None) return Error::InvalidArgument;
 
         ReadPlanEntry entry;
         entry.address = addresses[i];
         entry.spec = plan_spec;
         entry.kind = kind;
-        out.entries.push_back(entry);
+        compiled.entries.push_back(entry);
     }
+    const CompatibilityMode canonical_mode = plcProfileDefaultsImpl(*family).compatibility_mode;
+    if (compiled.word_devices.size() + compiled.dword_devices.size() >
+        randomReadBatchLimit(canonical_mode)) {
+        return Error::InvalidArgument;
+    }
+    out = std::move(compiled);
     return Error::Ok;
 }
 
@@ -1944,15 +1950,47 @@ Error readNamed(SlmpClient& client, const ReadPlan& plan, Snapshot& out) {
     if (plan.profile != family) return Error::InvalidArgument;
     if (plan.entries.empty()) return Error::InvalidArgument;
     for (size_t i = 0; i < plan.entries.size(); ++i) {
-        if (plan.entries[i].kind == BatchKind::None || plan.entries[i].kind == BatchKind::LongTimer) {
+        const ReadPlanEntry& entry = plan.entries[i];
+        const DeviceMeta* meta = findDeviceMetaByCode(entry.spec.device.code());
+        LongReadAccess long_read{};
+        if (meta == nullptr || entry.spec.device.profile() != family ||
+            (getLongReadAccess(entry.spec.device.code(), long_read) &&
+             !isRandomDwordScalarDevice(entry.spec.device.code()))) {
             return Error::InvalidArgument;
         }
-        const uint64_t expected_key = deviceKey(plan.entries[i].spec.device);
-        const std::vector<DeviceAddress>& batch =
-            plan.entries[i].kind == BatchKind::Dword ? plan.dword_devices : plan.word_devices;
+        const std::vector<DeviceAddress>* batch = nullptr;
+        switch (entry.kind) {
+            case BatchKind::Word:
+                if (!isWordDeviceCode(entry.spec.device.code()) || !meta->batchable_word ||
+                    entry.spec.bit_index != -1 ||
+                    (entry.spec.type != ValueType::U16 && entry.spec.type != ValueType::S16)) {
+                    return Error::InvalidArgument;
+                }
+                batch = &plan.word_devices;
+                break;
+            case BatchKind::Dword:
+                if (!isWordDeviceCode(entry.spec.device.code()) || !meta->batchable_word ||
+                    entry.spec.bit_index != -1 || !valueTypeUsesDword(entry.spec.type)) {
+                    return Error::InvalidArgument;
+                }
+                batch = &plan.dword_devices;
+                break;
+            case BatchKind::BitInWord:
+                if (entry.spec.type != ValueType::Bit || entry.spec.bit_index < 0 ||
+                    entry.spec.bit_index > 15 ||
+                    (!meta->batchable_word && !isPlainBitWordBatchable(entry.spec.device.code()))) {
+                    return Error::InvalidArgument;
+                }
+                batch = &plan.word_devices;
+                break;
+            case BatchKind::None:
+            default:
+                return Error::InvalidArgument;
+        }
+        const uint64_t expected_key = deviceKey(entry.spec.device);
         bool found = false;
-        for (size_t j = 0; j < batch.size(); ++j) {
-            if (deviceKey(batch[j]) == expected_key) {
+        for (size_t j = 0; j < batch->size(); ++j) {
+            if (deviceKey((*batch)[j]) == expected_key) {
                 found = true;
                 break;
             }
@@ -1993,7 +2031,6 @@ Error readNamed(SlmpClient& client, const ReadPlan& plan, Snapshot& out) {
                 item.value = decodeDwordValue(found->second, entry.spec.type);
                 break;
             }
-            case BatchKind::LongTimer:
             case BatchKind::None:
             default:
                 return Error::InvalidArgument;

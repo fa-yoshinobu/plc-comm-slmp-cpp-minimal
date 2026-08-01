@@ -29,6 +29,23 @@
 namespace slmp {
 
 using TcpKeepAliveConfigurator = bool (*)(::Client& client, uint32_t idle_seconds);
+using ArduinoClientTransmitPolicy = size_t (*)(
+    ::Client& client, const uint8_t* data, size_t length);
+
+/**
+ * @brief Write only when the generic Arduino client reports immediate capacity.
+ * @return Bytes written, or zero when the client is not currently writable.
+ */
+inline size_t writeArduinoClientWhenReady(
+    ::Client& client, const uint8_t* data, size_t length) {
+    if (data == nullptr || length == 0U) return 0U;
+    const int available_now = client.availableForWrite();
+    if (available_now <= 0) return 0U;
+    const size_t capacity = static_cast<size_t>(available_now);
+    const size_t requested = length < capacity ? length : capacity;
+    const size_t written = client.write(data, requested);
+    return written <= requested ? written : 0U;
+}
 
 #if defined(ARDUINO_ARCH_ESP32)
 /** @brief Configure the approved 30-second TCP keepalive idle on ESP32 WiFiClient. */
@@ -38,6 +55,19 @@ inline bool configureEsp32WifiClientKeepAlive(::Client& base_client, uint32_t id
     const int idle = static_cast<int>(idle_seconds);
     return client.setSocketOption(SOL_SOCKET, SO_KEEPALIVE, &enabled, sizeof(enabled)) == 0 &&
            client.setSocketOption(IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle)) == 0;
+}
+
+/** @brief Perform exactly one non-blocking ESP32 socket send attempt. */
+inline size_t writeEsp32WifiClientNonBlocking(
+    ::Client& base_client, const uint8_t* data, size_t length) {
+    if (data == nullptr || length == 0U) return 0U;
+    ::WiFiClient& client = static_cast<::WiFiClient&>(base_client);
+    const int socket = client.fd();
+    if (socket < 0) return 0U;
+    const ssize_t written = ::send(socket, data, length, MSG_DONTWAIT);
+    return written > 0 && static_cast<size_t>(written) <= length
+        ? static_cast<size_t>(written)
+        : 0U;
 }
 #endif
 
@@ -56,13 +86,21 @@ class ArduinoClientTransport : public ITransport {
      * @param client Reference to an Arduino Client object (e.g., WiFiClient).
      * @param keepalive_configurator Platform adapter that applies the fixed
      *        30-second TCP keepalive idle after connection.
+     * @param transmit_policy Platform adapter that performs one demonstrably
+     *        non-blocking transmit attempt.
      */
-    ArduinoClientTransport(::Client& client, TcpKeepAliveConfigurator keepalive_configurator)
-        : client_(client), keepalive_configurator_(keepalive_configurator) {}
+    ArduinoClientTransport(
+        ::Client& client,
+        TcpKeepAliveConfigurator keepalive_configurator,
+        ArduinoClientTransmitPolicy transmit_policy)
+        : client_(client),
+          keepalive_configurator_(keepalive_configurator),
+          transmit_policy_(transmit_policy) {}
 
     /** @brief Connect to a numeric IPv4 PLC address via TCP. */
     bool connect(const char* host, uint16_t port) override {
-        if (host == nullptr || ::strchr(host, ':') != nullptr || port == 0U) {
+        if (transmit_policy_ == nullptr || host == nullptr ||
+            ::strchr(host, ':') != nullptr || port == 0U) {
             return false;
         }
         IPAddress remote_ip;
@@ -96,7 +134,7 @@ class ArduinoClientTransport : public ITransport {
     bool writeAll(const uint8_t* data, size_t length) override {
         size_t written_total = 0;
         while (written_total < length) {
-            size_t written_now = client_.write(data + written_total, length - written_total);
+            size_t written_now = write(data + written_total, length - written_total);
             if (written_now == 0) {
                 return false;
             }
@@ -133,7 +171,7 @@ class ArduinoClientTransport : public ITransport {
 
     /** @brief Non-blocking write to the stream. */
     size_t write(const uint8_t* data, size_t length) override {
-        return client_.write(data, length);
+        return transmit_policy_ == nullptr ? 0U : transmit_policy_(client_, data, length);
     }
 
     /** @brief Non-blocking read from the stream. */
@@ -166,6 +204,7 @@ class ArduinoClientTransport : public ITransport {
     static constexpr uint32_t kKeepAliveIdleSeconds = 30U;
     ::Client& client_;
     TcpKeepAliveConfigurator keepalive_configurator_;
+    ArduinoClientTransmitPolicy transmit_policy_;
 };
 
 #if SLMP_ENABLE_UDP_TRANSPORT

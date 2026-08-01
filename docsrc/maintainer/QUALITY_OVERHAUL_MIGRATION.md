@@ -973,3 +973,229 @@ example.
 Evidence: the hardened gate first failed on the contaminated artifact, then
 passed after the manifest correction with 23 consumer files and a successful
 native PlatformIO build. No registry publication was performed.
+
+## CPP-R1-20260801 — One-request named read plans
+
+Scope: `highlevel::compileReadPlan`, `readNamed`, `Poller`, named-read tests,
+user guidance, generated API documentation, migration notes, and changelog.
+
+Target contract: a successfully compiled named-read plan fits exactly one
+canonical Random Read request under the selected profile's canonical/default
+compatibility mode. Direct long-timer current/state routes, every other
+non-random fallback, and collections above that canonical limit are rejected
+while compiling the complete plan. Random-DWord `LCN` and `LZ` remain valid
+named entries. A failed compilation does not replace a previously valid
+caller-owned plan. Execution independently revalidates the effective client
+mode so a manual compatibility override can still reject the plan before
+transport.
+Route-specific scalar access remains available through `readTyped` and the
+applicable dedicated long-timer helpers.
+
+Compatibility impact: plans that previously contained `BatchKind::None` or
+`BatchKind::LongTimer` now return `Error::InvalidArgument` from
+`compileReadPlan` or `Poller::compile`; the unusable `BatchKind::LongTimer`
+public enum member is removed. Valid `LCN`/`LZ` Random-DWord plans continue to
+compile and execute as one Random Read. A collection above the canonical
+profile limit that previously compiled and failed only at execution now fails
+during compilation; a stricter manual effective mode can still reject it at
+execution before transport.
+
+Acceptance criteria:
+
+1. A plan containing `LTN`, `LSTN`, or their Direct state address, or an
+   otherwise non-batchable address returns `Error::InvalidArgument` before
+   transport.
+2. Mixed plans cannot retain a partially compiled prefix after rejection, and
+   the caller's previous valid plan remains unchanged.
+3. Every successful plan fits the canonical/default compatibility-mode limit
+   and executes through one Random Read without hidden direct/helper fallback;
+   execution revalidates any manually overridden effective mode before
+   transport.
+4. `LCN` and `LZ` DWord entries remain accepted and execute together through
+   one canonical Random Read.
+5. Documentation identifies the dedicated scalar helpers as the migration
+   route and the generated reference contains no removed enum value.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added or updated for every acceptance criterion reachable locally.
+- [x] Relevant static, unit, example, generated-document, embedded, package, and build checks passed.
+- [x] Codex self-review completed and every finding dispositioned.
+- [x] Live PLC verification is not required; plan classification and request count are deterministic local properties.
+- [x] Documentation, migration note, changelog, examples, and generated API agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+Final audit disposition (2026-08-01): accepted and corrected a
+compile-time limit omission plus a nonexistent long-counter-helper guide
+reference. Boundary tests cover 96/97 canonical iQ-R entries and effective-mode
+revalidation after a manual override. After those corrections, the PlatformIO
+consumer gate rebuilt the 23-file package and its native high-level example,
+and the current-worktree source-archive gate rebuilt and validated the complete
+75-file archive. Canonical profile drift, device-range parity, mirrored release
+metadata, no-auto-publish policy, and `git diff --check` also passed on the
+final source state.
+
+## CPP-C1-20260801 — Explicit non-blocking Arduino TCP transmit policy
+
+Scope: `ArduinoClientTransport`, ESP32 and generic transmit helpers, Arduino
+stubs/tests, examples, user documentation, generated API, migration notes, and
+changelog.
+
+Target contract: construction requires an explicit transmit policy. The ESP32
+policy performs exactly one `send(..., MSG_DONTWAIT)` call without a readiness
+wait, loop, delay, or retry. The generic readiness policy calls
+`Client::write()` only after `availableForWrite()` reports a positive capacity
+and caps the request to that capacity. A missing policy fails connection and
+returns zero for writes; no direct blocking fallback is callable.
+
+Compatibility impact: the two-argument Arduino TCP transport constructor is
+removed. Callers add the ESP32 non-blocking helper or a platform-specific
+policy whose non-blocking behavior they can establish.
+
+Acceptance criteria:
+
+1. ESP32 compilation resolves one non-blocking socket send attempt per policy
+   call and contains no wait/retry path.
+2. Zero or negative generic readiness produces zero bytes and zero
+   `Client::write()` calls; positive readiness caps the call length.
+3. A null transmit policy does not connect and cannot fall back to
+   `Client::write()`.
+4. Zero-byte attempts preserve the core Sending state and absolute deadline;
+   existing partial-progress and timeout tests remain green.
+5. Every maintained ESP32 example and user snippet supplies the policy.
+
+- [x] Implementation completed in this repository.
+- [x] Host Arduino policy tests added.
+- [x] Relevant static, unit, example, generated-document, ESP32, package, and build checks passed.
+- [x] Codex self-review completed and every finding dispositioned.
+- [x] Live PLC verification is not required; transmit-call structure, readiness gating, and timeout state are deterministic local properties.
+- [x] Documentation, migration note, changelog, examples, and generated API agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## CPP-C2-20260801 — Active compatibility mode owns ordinary address width
+
+Scope: direct, Random, Block, monitor, long-family, and module-buffer request
+validation and encoding; `setManualProfile`; link-direct fixed-width behavior;
+tests, profile guidance, generated API, migration notes, and changelog.
+
+Target contract: ordinary and embedded module-buffer device specifications use
+the active `CompatibilityMode`. Legacy permits at most `0xFFFFFF`; iQR emits
+the 32-bit number and two-byte code. Width validation precedes caller/output
+capacity and request-state mutation so an unrepresentable address returns
+`Error::InvalidArgument`, never `BufferTooSmall`. Link-direct remains fixed at
+24 bits in either mode.
+
+Compatibility impact: controlled manual profiles now behave according to the
+mode explicitly selected by the caller rather than the concrete profile's
+default. Calls that relied on the contradictory default-derived validator must
+migrate to a representable address or the intended explicit mode.
+
+Acceptance criteria:
+
+1. iQ-R plus manually selected Legacy rejects a 24-bit overflow for direct,
+   Random, Block, long-family, monitor, and module-buffer paths before send.
+2. A Legacy width error remains `InvalidArgument` even when caller output or
+   frame capacity is also insufficient.
+3. QnU plus manually selected iQR accepts an ordinary 32-bit device number and
+   emits the six-byte iQR specification.
+4. Link-direct continues to reject every 24-bit overflow independently of the
+   active compatibility mode.
+5. Genuine capacity-only failures continue to return `BufferTooSmall`.
+
+- [x] Implementation completed in this repository.
+- [x] Boundary and validation-order tests added or updated.
+- [x] Relevant static, unit, example, generated-document, embedded, package, and build checks passed.
+- [x] Codex self-review completed and every finding dispositioned.
+- [x] Live PLC verification is not required; field width and local error precedence are deterministic local properties.
+- [x] Documentation, migration note, changelog, examples, and generated API agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## CPP-N1-20260801 — Canonical semantic device units
+
+Scope: canonical device metadata, Direct and Extended bit operations, Random
+bit writes, Block collections, typed/named helpers, module-buffer public API,
+tests, examples, user documentation, generated API, migration notes, and
+changelog.
+
+Target contract: one exhaustive canonical classifier assigns every public
+device code to bit or word semantic units. Every bit-entry API consumes that
+classifier. Word devices fail locally in bit-unit APIs, typed/named `BIT`
+accepts only bit devices, and typed/named numeric or string values accept only
+word devices. Explicit low-level word reads of bit devices retain the protocol
+defined 16-bit packed access. Word-device bits require `.n` or an explicit
+bit-in-word helper and are never an implicit fallback.
+
+Compatibility impact: invalid bit-unit calls that previously emitted a
+misleading request now return `Error::UnsupportedDevice` or
+`Error::InvalidArgument` as documented. The four module-buffer bit methods are
+removed because `G/HG` are word-only routes; their word counterparts remain.
+
+Acceptance criteria:
+
+1. The canonical table classifies every public device code exactly once, and
+   all semantic bit validators use its public predicates.
+2. Direct sync/async bit reads and writes reject every word device before
+   request publication or transport.
+3. Link-direct and Extended Random bit operations reject link word devices and
+   module-buffer `G/HG` entries before encoding.
+4. Random bit writes and both Block collection directions reject unit
+   mismatches with zero transport.
+5. Typed/named `BIT` rejects word devices, numeric/string rejects bit devices,
+   and low-level word access to a representative bit device still emits the
+   word-unit subcommand.
+6. The four module-buffer bit methods and their generated documentation are
+   absent while word module-buffer and bit-device link-direct APIs compile.
+7. User guidance clearly distinguishes bit-device bit access, packed
+   bit-device word access, and word-device bit-in-word access.
+
+- [x] Implementation and invalid public API removal completed in this repository.
+- [x] Table-driven and surface-specific tests added or updated.
+- [x] Relevant static, unit, example, generated-document, embedded, package, and build checks passed.
+- [x] Codex self-review completed and every finding dispositioned.
+- [x] Live PLC verification is not required; classification, subcommand selection, API absence, and zero-send behavior are deterministic local properties.
+- [x] Documentation, migration note, changelog, examples, and generated API agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+### 2026-08-01 verification evidence
+
+- MSVC strict C++17 CMake configured and built the library, host example,
+  public-header consumers, and unit tests; CTest passed.
+- `run_ci.bat --with-platformio` passed strict GCC host and Arduino builds,
+  host and Arduino tests, live-tool usage smokes, generated-API tests and
+  freshness, all eight TCP socket scenarios, both maintained ESP32 TCP sample
+  builds, and cppcheck for all six configured PlatformIO environments.
+- Canonical profile fixture drift, device-range catalog parity, mirrored
+  release metadata, the no-auto-publish guard, API generator tests, and
+  `git diff --check` passed from the repository root.
+- The PlatformIO consumer package contained 23 allowed files and its extracted
+  native high-level example built successfully.
+- `scripts/check_source_archive.ps1 -Worktree` produced a 75-file archive and
+  passed its isolated host, Arduino, socket, and generated-API validation.
+- The optional local MinGW sanitizer link was unavailable because that
+  installation has no `libasan` or `libubsan`; it was not recorded as a pass
+  and is not part of the repository's required local gate.
+
+### 2026-08-01 Codex self-review disposition
+
+- Accepted and corrected: a hand-built `ReadPlan` with an unknown kind,
+  impossible bit index, or forged long-device route could reach Random Read
+  before the switch rejected it. Complete plan structure, type, device route,
+  batch membership, and bit index are now validated before transport.
+- Accepted and corrected: link-direct bit reads checked caller output capacity
+  before rejecting a word device. Canonical device-unit rejection now wins
+  before `BufferTooSmall`, matching Direct and Block semantic APIs.
+- Accepted and corrected: module-buffer and aggregate read validation could
+  report caller-capacity failure before an active-Legacy width error. Width and
+  route validation now precede capacity, with tests for simultaneous invalid
+  conditions and genuine capacity-only failures.
+- Accepted and corrected: the first long-plan regression used an unknown
+  `:U32` suffix and therefore did not exercise the long-route branch. It now
+  uses canonical `LTN10:D` syntax.
+- Accepted and corrected: the shared long-read classifier also contains `LCN`,
+  so the first rejection guard incorrectly excluded a valid Random-DWord named
+  route; the user guide also incorrectly grouped `LZ` with that rejection.
+  Compilation and forged-plan validation now reject only the Direct long
+  routes, while exact mixed-plan vectors prove `LCN`/`LZ` use one Random Read.
+- Rejected: retaining the two-argument Arduino transport constructor or a
+  direct `Client::write()` fallback would contradict the approved explicit
+  non-blocking policy contract.
+- Duplicate findings: none. Deferred findings: none.

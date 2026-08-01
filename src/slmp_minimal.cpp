@@ -35,6 +35,61 @@ static uint32_t getTimeMs() {
 
 namespace {
 
+enum class DeviceUnit : uint8_t {
+    Unsupported,
+    Bit,
+    Word,
+};
+
+constexpr DeviceUnit deviceUnit(DeviceCode code) noexcept {
+    switch (code) {
+        case DeviceCode::SM:
+        case DeviceCode::X:
+        case DeviceCode::Y:
+        case DeviceCode::M:
+        case DeviceCode::L:
+        case DeviceCode::F:
+        case DeviceCode::V:
+        case DeviceCode::B:
+        case DeviceCode::S:
+        case DeviceCode::TS:
+        case DeviceCode::TC:
+        case DeviceCode::LTS:
+        case DeviceCode::LTC:
+        case DeviceCode::STS:
+        case DeviceCode::STC:
+        case DeviceCode::LSTS:
+        case DeviceCode::LSTC:
+        case DeviceCode::CS:
+        case DeviceCode::CC:
+        case DeviceCode::LCS:
+        case DeviceCode::LCC:
+        case DeviceCode::SB:
+        case DeviceCode::DX:
+        case DeviceCode::DY:
+            return DeviceUnit::Bit;
+        case DeviceCode::SD:
+        case DeviceCode::D:
+        case DeviceCode::W:
+        case DeviceCode::TN:
+        case DeviceCode::LTN:
+        case DeviceCode::STN:
+        case DeviceCode::LSTN:
+        case DeviceCode::CN:
+        case DeviceCode::LCN:
+        case DeviceCode::SW:
+        case DeviceCode::Z:
+        case DeviceCode::LZ:
+        case DeviceCode::R:
+        case DeviceCode::ZR:
+        case DeviceCode::RD:
+        case DeviceCode::G:
+        case DeviceCode::HG:
+            return DeviceUnit::Word;
+    }
+    return DeviceUnit::Unsupported;
+}
+
 constexpr uint8_t kRequestSubheader4E0 = 0x54;
 constexpr uint8_t kRequestSubheader4E1 = 0x00;
 constexpr uint8_t kResponseSubheader4E0 = 0xD4;
@@ -759,22 +814,7 @@ inline Error validateExtendUnitWordLength(size_t word_length) {
 }
 
 inline bool isDefinedDeviceCode(DeviceCode code) {
-    switch (code) {
-        case DeviceCode::SM: case DeviceCode::SD: case DeviceCode::X: case DeviceCode::Y:
-        case DeviceCode::M: case DeviceCode::L: case DeviceCode::F: case DeviceCode::V:
-        case DeviceCode::B: case DeviceCode::S: case DeviceCode::D: case DeviceCode::W:
-        case DeviceCode::TS: case DeviceCode::TC: case DeviceCode::TN:
-        case DeviceCode::LTS: case DeviceCode::LTC: case DeviceCode::LTN:
-        case DeviceCode::STS: case DeviceCode::STC: case DeviceCode::STN:
-        case DeviceCode::LSTS: case DeviceCode::LSTC: case DeviceCode::LSTN:
-        case DeviceCode::CS: case DeviceCode::CC: case DeviceCode::CN:
-        case DeviceCode::LCS: case DeviceCode::LCC: case DeviceCode::LCN:
-        case DeviceCode::SB: case DeviceCode::SW: case DeviceCode::DX: case DeviceCode::DY:
-        case DeviceCode::Z: case DeviceCode::LZ: case DeviceCode::R: case DeviceCode::ZR:
-        case DeviceCode::RD: case DeviceCode::G: case DeviceCode::HG:
-            return true;
-    }
-    return false;
+    return deviceUnit(code) != DeviceUnit::Unsupported;
 }
 
 inline Error validateDeviceIdentity(const DeviceAddress& device, PlcProfile profile) {
@@ -877,8 +917,8 @@ inline bool isLongCurrentOrDwordOnlyDevice(DeviceCode code) {
     return isLongCurrentValueDevice(code) || isDwordOnlyDirectWordDevice(code);
 }
 
-inline bool isDirectDeviceWireRepresentable(const DeviceAddress& device, PlcProfile profile) {
-    return compatibilityModeForPlcProfile(profile) != CompatibilityMode::Legacy ||
+inline bool isDirectDeviceWireRepresentable(const DeviceAddress& device, CompatibilityMode mode) {
+    return mode != CompatibilityMode::Legacy ||
            device.number() <= 0xFFFFFFUL;
 }
 
@@ -906,10 +946,11 @@ inline bool isLongTimerDeviceSupportedForProfile(PlcProfile profile) {
     return false;
 }
 
-inline Error validateDirectWordReadDevice(const DeviceAddress& device, uint16_t points, PlcProfile profile) {
+inline Error validateDirectWordReadDevice(
+    const DeviceAddress& device, uint16_t points, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
@@ -922,40 +963,46 @@ inline Error validateDirectWordReadDevice(const DeviceAddress& device, uint16_t 
     return Error::Ok;
 }
 
-inline Error validateDirectBitReadDevice(const DeviceAddress& device, PlcProfile profile) {
+inline Error validateDirectBitReadDevice(
+    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
-    if (isUnsupportedDirectDevice(device.code()) || isLongTimerStateReadOnlyDevice(device.code())) {
+    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
+    if (!isBitDeviceCode(device.code()) || isUnsupportedDirectDevice(device.code()) ||
+        isLongTimerStateReadOnlyDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
     return Error::Ok;
 }
 
-inline Error validateDirectBitWriteDevice(const DeviceAddress& device, PlcProfile profile) {
+inline Error validateDirectBitWriteDevice(
+    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
-    if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) || isLongFamilyStateWriteDevice(device.code())) {
+    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
+    if (!isBitDeviceCode(device.code()) || isUnsupportedDirectDevice(device.code()) ||
+        isReadOnlyDevice(device.code(), profile) || isLongFamilyStateWriteDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
     return Error::Ok;
 }
 
-inline Error validateDirectDWordReadDevice(const DeviceAddress& device, PlcProfile profile) {
+inline Error validateDirectDWordReadDevice(
+    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
     return Error::Ok;
 }
 
-inline Error validateDirectWordWriteDevice(const DeviceAddress& device, PlcProfile profile) {
+inline Error validateDirectWordWriteDevice(
+    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) ||
         isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
@@ -963,10 +1010,11 @@ inline Error validateDirectWordWriteDevice(const DeviceAddress& device, PlcProfi
     return Error::Ok;
 }
 
-inline Error validateDirectDWordWriteDevice(const DeviceAddress& device, PlcProfile profile) {
+inline Error validateDirectDWordWriteDevice(
+    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, profile)) return Error::InvalidArgument;
+    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) ||
         isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
@@ -974,7 +1022,8 @@ inline Error validateDirectDWordWriteDevice(const DeviceAddress& device, PlcProf
     return Error::Ok;
 }
 
-inline Error validateDirectDeviceList(const DeviceAddress* devices, size_t count, PlcProfile profile) {
+inline Error validateDirectDeviceList(
+    const DeviceAddress* devices, size_t count, PlcProfile profile, CompatibilityMode mode) {
     if (count == 0) {
         return Error::Ok;
     }
@@ -984,7 +1033,7 @@ inline Error validateDirectDeviceList(const DeviceAddress* devices, size_t count
     for (size_t i = 0; i < count; ++i) {
         const Error identity_error = validateDeviceIdentity(devices[i], profile);
         if (identity_error != Error::Ok) return identity_error;
-        if (!isDirectDeviceWireRepresentable(devices[i], profile)) {
+        if (!isDirectDeviceWireRepresentable(devices[i], mode)) {
             return Error::InvalidArgument;
         }
         if (isUnsupportedDirectDevice(devices[i].code())) {
@@ -1071,8 +1120,15 @@ inline bool isValidHgModuleSlot(uint16_t slot) {
     return slot >= 0x03E0U && slot <= 0x03E3U;
 }
 
-inline Error validateExtDeviceSpec(const ExtDeviceSpec& spec) {
+inline Error validateExtDeviceSpec(const ExtDeviceSpec& spec, CompatibilityMode mode) {
     if (spec.kind == ExtDeviceSpec::Kind::LinkDirect && spec.link.dev_no > 0xFFFFFFUL) {
+        return Error::InvalidArgument;
+    }
+    if (spec.kind == ExtDeviceSpec::Kind::LinkDirect && !isDefinedDeviceCode(spec.link.code)) {
+        return Error::UnsupportedDevice;
+    }
+    if (spec.kind == ExtDeviceSpec::Kind::ModuleBuf &&
+        mode == CompatibilityMode::Legacy && spec.mod.dev_no > 0xFFFFFFUL) {
         return Error::InvalidArgument;
     }
     if (spec.kind == ExtDeviceSpec::Kind::ModuleBuf && spec.mod.use_hg && !isValidHgModuleSlot(spec.mod.slot)) {
@@ -1119,13 +1175,14 @@ inline Error validateExtRandomReadDevices(
     const ExtDeviceSpec* word_devices,
     size_t word_count,
     const ExtDeviceSpec* dword_devices,
-    size_t dword_count
+    size_t dword_count,
+    CompatibilityMode mode
 ) {
     if ((word_count > 0 && word_devices == nullptr) || (dword_count > 0 && dword_devices == nullptr)) {
         return Error::InvalidArgument;
     }
     for (size_t i = 0; i < word_count; ++i) {
-        Error spec_error = validateExtDeviceSpec(word_devices[i]);
+        Error spec_error = validateExtDeviceSpec(word_devices[i], mode);
         if (spec_error != Error::Ok) {
             return spec_error;
         }
@@ -1143,7 +1200,7 @@ inline Error validateExtRandomReadDevices(
         }
     }
     for (size_t i = 0; i < dword_count; ++i) {
-        Error spec_error = validateExtDeviceSpec(dword_devices[i]);
+        Error spec_error = validateExtDeviceSpec(dword_devices[i], mode);
         if (spec_error != Error::Ok) {
             return spec_error;
         }
@@ -1161,7 +1218,8 @@ inline Error validateExtRandomReadDevices(
     return Error::Ok;
 }
 
-inline Error validateExtRandomWriteWordDevices(const ExtDeviceSpec* word_devices, size_t word_count, PlcProfile profile) {
+inline Error validateExtRandomWriteWordDevices(
+    const ExtDeviceSpec* word_devices, size_t word_count, PlcProfile profile, CompatibilityMode mode) {
     if (word_count == 0) {
         return Error::Ok;
     }
@@ -1169,7 +1227,7 @@ inline Error validateExtRandomWriteWordDevices(const ExtDeviceSpec* word_devices
         return Error::InvalidArgument;
     }
     for (size_t i = 0; i < word_count; ++i) {
-        Error spec_error = validateExtDeviceSpec(word_devices[i]);
+        Error spec_error = validateExtDeviceSpec(word_devices[i], mode);
         if (spec_error != Error::Ok) {
             return spec_error;
         }
@@ -1183,7 +1241,8 @@ inline Error validateExtRandomWriteWordDevices(const ExtDeviceSpec* word_devices
     return Error::Ok;
 }
 
-inline Error validateExtRandomBitWriteDevices(const ExtDeviceSpec* bit_devices, size_t bit_count, PlcProfile profile) {
+inline Error validateExtRandomBitWriteDevices(
+    const ExtDeviceSpec* bit_devices, size_t bit_count, PlcProfile profile, CompatibilityMode mode) {
     if (bit_count == 0) {
         return Error::Ok;
     }
@@ -1191,7 +1250,7 @@ inline Error validateExtRandomBitWriteDevices(const ExtDeviceSpec* bit_devices, 
         return Error::InvalidArgument;
     }
     for (size_t i = 0; i < bit_count; ++i) {
-        Error spec_error = validateExtDeviceSpec(bit_devices[i]);
+        Error spec_error = validateExtDeviceSpec(bit_devices[i], mode);
         if (spec_error != Error::Ok) {
             return spec_error;
         }
@@ -1199,7 +1258,8 @@ inline Error validateExtRandomBitWriteDevices(const ExtDeviceSpec* bit_devices, 
             return Error::UnsupportedDevice;
         }
         if (bit_devices[i].kind == ExtDeviceSpec::Kind::LinkDirect &&
-            (!isLinkDirectDeviceCode(bit_devices[i].link.code) ||
+            (!isBitDeviceCode(bit_devices[i].link.code) ||
+             !isLinkDirectDeviceCode(bit_devices[i].link.code) ||
              isReadOnlyDevice(bit_devices[i].link.code, profile) ||
              bit_devices[i].link.code == DeviceCode::G ||
              bit_devices[i].link.code == DeviceCode::HG)) {
@@ -1260,13 +1320,14 @@ inline Error validateExtMonitorDevices(
     const ExtDeviceSpec* word_devices,
     size_t word_count,
     const ExtDeviceSpec* dword_devices,
-    size_t dword_count
+    size_t dword_count,
+    CompatibilityMode mode
 ) {
     if ((word_count > 0 && word_devices == nullptr) || (dword_count > 0 && dword_devices == nullptr)) {
         return Error::InvalidArgument;
     }
     for (size_t i = 0; i < word_count; ++i) {
-        Error spec_error = validateExtDeviceSpec(word_devices[i]);
+        Error spec_error = validateExtDeviceSpec(word_devices[i], mode);
         if (spec_error != Error::Ok) {
             return spec_error;
         }
@@ -1276,7 +1337,7 @@ inline Error validateExtMonitorDevices(
         }
     }
     for (size_t i = 0; i < dword_count; ++i) {
-        Error spec_error = validateExtDeviceSpec(dword_devices[i]);
+        Error spec_error = validateExtDeviceSpec(dword_devices[i], mode);
         if (spec_error != Error::Ok) {
             return spec_error;
         }
@@ -1288,7 +1349,9 @@ inline Error validateExtMonitorDevices(
     return Error::Ok;
 }
 
-inline Error summarizeBlockReadList(const DeviceBlockRead* blocks, size_t count, size_t& total_points, PlcProfile profile) {
+inline Error summarizeBlockReadList(
+    const DeviceBlockRead* blocks, size_t count, size_t& total_points, PlcProfile profile,
+    CompatibilityMode mode, bool expect_bit_devices) {
     total_points = 0;
     if (count == 0) {
         return Error::Ok;
@@ -1299,6 +1362,10 @@ inline Error summarizeBlockReadList(const DeviceBlockRead* blocks, size_t count,
     for (size_t i = 0; i < count; ++i) {
         const Error identity_error = validateDeviceIdentity(blocks[i].device, profile);
         if (identity_error != Error::Ok) return identity_error;
+        if (!isDirectDeviceWireRepresentable(blocks[i].device, mode)) return Error::InvalidArgument;
+        if (isBitDeviceCode(blocks[i].device.code()) != expect_bit_devices) {
+            return Error::UnsupportedDevice;
+        }
         if (blocks[i].points == 0) {
             return Error::InvalidArgument;
         }
@@ -1313,7 +1380,9 @@ inline Error summarizeBlockReadList(const DeviceBlockRead* blocks, size_t count,
     return Error::Ok;
 }
 
-inline Error summarizeBlockWriteList(const DeviceBlockWrite* blocks, size_t count, size_t& total_points, PlcProfile profile) {
+inline Error summarizeBlockWriteList(
+    const DeviceBlockWrite* blocks, size_t count, size_t& total_points, PlcProfile profile,
+    CompatibilityMode mode, bool expect_bit_devices) {
     total_points = 0;
     if (count == 0) {
         return Error::Ok;
@@ -1324,6 +1393,10 @@ inline Error summarizeBlockWriteList(const DeviceBlockWrite* blocks, size_t coun
     for (size_t i = 0; i < count; ++i) {
         const Error identity_error = validateDeviceIdentity(blocks[i].device, profile);
         if (identity_error != Error::Ok) return identity_error;
+        if (!isDirectDeviceWireRepresentable(blocks[i].device, mode)) return Error::InvalidArgument;
+        if (isBitDeviceCode(blocks[i].device.code()) != expect_bit_devices) {
+            return Error::UnsupportedDevice;
+        }
         if (blocks[i].points == 0 || blocks[i].values == nullptr) {
             return Error::InvalidArgument;
         }
@@ -1549,6 +1622,14 @@ inline size_t encodeExtDeviceSpec(const ExtDeviceSpec& spec, CompatibilityMode m
 }
 
 }  // namespace
+
+bool isBitDeviceCode(DeviceCode code) noexcept {
+    return deviceUnit(code) == DeviceUnit::Bit;
+}
+
+bool isWordDeviceCode(DeviceCode code) noexcept {
+    return deviceUnit(code) == DeviceUnit::Word;
+}
 
 SlmpClient::SlmpClient(
     ITransport& transport,
@@ -1918,14 +1999,6 @@ Error SlmpClient::startAsync(
         case AsyncContext::Type::WriteModuleBufWords:
             command = kCommandDeviceWrite;
             subcommand = (compatibility_mode_ == CompatibilityMode::Legacy) ? 0x0080U : 0x0082U;
-            break;
-        case AsyncContext::Type::ReadModuleBufBits:
-            command = kCommandDeviceRead;
-            subcommand = (compatibility_mode_ == CompatibilityMode::Legacy) ? 0x0081U : 0x0083U;
-            break;
-        case AsyncContext::Type::WriteModuleBufBits:
-            command = kCommandDeviceWrite;
-            subcommand = (compatibility_mode_ == CompatibilityMode::Legacy) ? 0x0081U : 0x0083U;
             break;
         case AsyncContext::Type::ReadLinkDirectWords:
             command = kCommandDeviceRead;
@@ -2346,7 +2419,6 @@ bool SlmpClient::activeOperationChangesState() const {
         case AsyncContext::Type::PasswordUnlock:
         case AsyncContext::Type::PasswordLock:
         case AsyncContext::Type::WriteModuleBufWords:
-        case AsyncContext::Type::WriteModuleBufBits:
         case AsyncContext::Type::WriteWordsLinkDirect:
         case AsyncContext::Type::WriteBitsLinkDirect:
         case AsyncContext::Type::WriteMemoryWords:
@@ -2587,7 +2659,6 @@ void SlmpClient::completeAsync() {
             }
             break;
         }
-        case AsyncContext::Type::ReadModuleBufBits:
         case AsyncContext::Type::ReadLinkDirectBits: {
             bool* values = static_cast<bool*>(async_ctx_.data.common.values);
             uint16_t points = async_ctx_.data.common.points;
@@ -2793,13 +2864,14 @@ Error SlmpClient::beginReadWords(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (value_capacity < points) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    Error validate_error = validateDirectWordReadDevice(device, points, plc_profile_);
+    Error validate_error = validateDirectWordReadDevice(
+        device, points, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
+        return last_error_;
+    }
+    if (value_capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     const size_t payload_length =
@@ -2845,7 +2917,7 @@ Error SlmpClient::beginWriteWords(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    Error validate_error = validateDirectWordWriteDevice(device, plc_profile_);
+    Error validate_error = validateDirectWordWriteDevice(device, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -2888,13 +2960,14 @@ Error SlmpClient::beginReadBits(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (value_capacity < points) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    Error validate_error = validateDirectBitReadDevice(device, plc_profile_);
+    Error validate_error = validateDirectBitReadDevice(
+        device, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
+        return last_error_;
+    }
+    if (value_capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     const size_t payload_length =
@@ -2932,7 +3005,7 @@ Error SlmpClient::beginWriteBits(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    Error validate_error = validateDirectBitWriteDevice(device, plc_profile_);
+    Error validate_error = validateDirectBitWriteDevice(device, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -2982,13 +3055,14 @@ Error SlmpClient::beginReadDWords(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (value_capacity < points) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    Error validate_error = validateDirectDWordReadDevice(device, plc_profile_);
+    Error validate_error = validateDirectDWordReadDevice(
+        device, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
+        return last_error_;
+    }
+    if (value_capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     const size_t payload_length =
@@ -3034,7 +3108,7 @@ Error SlmpClient::beginWriteDWords(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    Error validate_error = validateDirectDWordWriteDevice(device, plc_profile_);
+    Error validate_error = validateDirectDWordWriteDevice(device, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3077,13 +3151,14 @@ Error SlmpClient::beginReadFloat32s(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (value_capacity < points) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    Error validate_error = validateDirectDWordReadDevice(device, plc_profile_);
+    Error validate_error = validateDirectDWordReadDevice(
+        device, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
+        return last_error_;
+    }
+    if (value_capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     const size_t payload_length =
@@ -3129,7 +3204,7 @@ Error SlmpClient::beginWriteFloat32s(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    Error validate_error = validateDirectDWordWriteDevice(device, plc_profile_);
+    Error validate_error = validateDirectDWordWriteDevice(device, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3326,11 +3401,15 @@ Error SlmpClient::beginReadWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t d
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (capacity < points) { setError(Error::BufferTooSmall); return last_error_; }
     if (use_hg && !isValidHgModuleSlot(slot)) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    if (compatibility_mode_ == CompatibilityMode::Legacy && dev_no > 0xFFFFFFUL) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (capacity < points) { setError(Error::BufferTooSmall); return last_error_; }
     const size_t payload_length =
         ((compatibility_mode_ == CompatibilityMode::Legacy) ? 11U : 13U) + 2U;
     const Error capacity_error = validateAsyncCapacity(
@@ -3366,6 +3445,10 @@ Error SlmpClient::beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t 
         setError(Error::InvalidArgument);
         return last_error_;
     }
+    if (compatibility_mode_ == CompatibilityMode::Legacy && dev_no > 0xFFFFFFUL) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
     const size_t spec_size =
         (compatibility_mode_ == CompatibilityMode::Legacy) ? 11U : 13U;
     const size_t payload_length = spec_size + 2U + count * 2U;
@@ -3386,80 +3469,6 @@ Error SlmpClient::beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t 
 
 Error SlmpClient::writeWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const uint16_t* values, size_t count) {
     Error err = beginWriteWordsModuleBuf(slot, use_hg, dev_no, values, count, getTimeMs());
-    if (err != Error::Ok) return err;
-    return waitForCompletion();
-}
-
-Error SlmpClient::beginReadBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool* out, size_t capacity, uint32_t now_ms) {
-    Error guard_error = ensureProfileFeatureAllowed(use_hg ? ProfileFeatureKey::HgCpuBuffer : ProfileFeatureKey::ExtModuleAccess);
-    if (guard_error != Error::Ok) return guard_error;
-    if (out == nullptr || validateDirectBitAccessPoints(points, plc_profile_, false) != Error::Ok) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    if (capacity < points) { setError(Error::BufferTooSmall); return last_error_; }
-    if (use_hg && !isValidHgModuleSlot(slot)) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    const size_t payload_length =
-        ((compatibility_mode_ == CompatibilityMode::Legacy) ? 11U : 13U) + 2U;
-    const Error capacity_error = validateAsyncCapacity(payload_length, packedBitBytes(points));
-    if (capacity_error != Error::Ok) return capacity_error;
-    size_t written = encodeModuleBufDeviceSpec(slot, use_hg, dev_no, compatibility_mode_, tx_buffer_, tx_capacity_);
-    if (written == 0) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    writeLe16(tx_buffer_ + written, points);
-    async_ctx_.data.common.values = out;
-    async_ctx_.data.common.points = points;
-    return startAsync(
-        AsyncContext::Type::ReadModuleBufBits, written + 2U, now_ms,
-        packedBitBytes(points));
-}
-
-Error SlmpClient::readBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool* out, size_t capacity) {
-    Error err = beginReadBitsModuleBuf(slot, use_hg, dev_no, points, out, capacity, getTimeMs());
-    if (err != Error::Ok) return err;
-    return waitForCompletion();
-}
-
-Error SlmpClient::beginWriteBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const bool* values, size_t count, uint32_t now_ms) {
-    Error guard_error = ensureProfileFeatureAllowed(use_hg ? ProfileFeatureKey::HgCpuBuffer : ProfileFeatureKey::ExtModuleAccess);
-    if (guard_error != Error::Ok) return guard_error;
-    if (values == nullptr || validateDirectBitAccessPoints(count, plc_profile_, true) != Error::Ok) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    if (use_hg && !isValidHgModuleSlot(slot)) {
-        setError(Error::InvalidArgument);
-        return last_error_;
-    }
-    const size_t spec_size =
-        (compatibility_mode_ == CompatibilityMode::Legacy) ? 11U : 13U;
-    const size_t payload_length = spec_size + 2U + packedBitBytes(count);
-    const Error capacity_error = validateAsyncCapacity(payload_length, 0U);
-    if (capacity_error != Error::Ok) return capacity_error;
-    const size_t encoded_spec_size = encodeModuleBufDeviceSpec(
-        slot, use_hg, dev_no, compatibility_mode_, tx_buffer_, tx_capacity_);
-    if (encoded_spec_size == 0) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-    writeLe16(tx_buffer_ + encoded_spec_size, static_cast<uint16_t>(count));
-    for (size_t i = 0; i < packedBitBytes(count); ++i) {
-        size_t index = i * 2U;
-        uint8_t high = values[index] ? 0x10U : 0x00U;
-        uint8_t low = 0x00U;
-        if (index + 1U < count && values[index + 1U]) low = 0x01U;
-        tx_buffer_[encoded_spec_size + 2U + i] = static_cast<uint8_t>(high | low);
-    }
-    return startAsync(AsyncContext::Type::WriteModuleBufBits, payload_length, now_ms);
-}
-
-Error SlmpClient::writeBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const bool* values, size_t count) {
-    Error err = beginWriteBitsModuleBuf(slot, use_hg, dev_no, values, count, getTimeMs());
     if (err != Error::Ok) return err;
     return waitForCompletion();
 }
@@ -3520,7 +3529,8 @@ Error SlmpClient::beginWriteWordsLinkDirect(uint8_t j_net, DeviceCode code, uint
     }
     // Link-direct writes use the same device families as direct writes; keep
     // them from bypassing read-only and qualified-only policy checks.
-    Error validate_error = validateDirectWordWriteDevice({plc_profile_, code, dev_no}, plc_profile_);
+    Error validate_error = validateDirectWordWriteDevice(
+        {plc_profile_, code, dev_no}, plc_profile_, CompatibilityMode::Legacy);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3556,12 +3566,12 @@ Error SlmpClient::beginReadBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (capacity < points) {
-        setError(Error::BufferTooSmall);
+    if (!isBitDeviceCode(code) || !isLinkDirectDeviceCode(code)) {
+        setError(Error::UnsupportedDevice);
         return last_error_;
     }
-    if (!isLinkDirectDeviceCode(code)) {
-        setError(Error::UnsupportedDevice);
+    if (capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     const Error capacity_error = validateAsyncCapacity(13U, packedBitBytes(points));
@@ -3593,13 +3603,14 @@ Error SlmpClient::beginWriteBitsLinkDirect(uint8_t j_net, DeviceCode code, uint3
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (!isLinkDirectDeviceCode(code)) {
+    if (!isBitDeviceCode(code) || !isLinkDirectDeviceCode(code)) {
         setError(Error::UnsupportedDevice);
         return last_error_;
     }
     // Link-direct writes use the same device families as direct writes; keep
     // them from bypassing read-only and qualified-only policy checks.
-    Error validate_error = validateDirectBitWriteDevice({plc_profile_, code, dev_no}, plc_profile_);
+    Error validate_error = validateDirectBitWriteDevice(
+        {plc_profile_, code, dev_no}, plc_profile_, CompatibilityMode::Legacy);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -4162,17 +4173,12 @@ Error SlmpClient::beginReadRandom(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (word_value_capacity < word_count || dword_value_capacity < dword_count) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
-
-    Error validate_error = validateDirectDeviceList(word_devices, word_count, plc_profile_);
+    Error validate_error = validateDirectDeviceList(word_devices, word_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
     }
-    validate_error = validateDirectDeviceList(dword_devices, dword_count, plc_profile_);
+    validate_error = validateDirectDeviceList(dword_devices, dword_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -4190,6 +4196,10 @@ Error SlmpClient::beginReadRandom(
             setError(Error::UnsupportedDevice);
             return last_error_;
         }
+    }
+    if (word_value_capacity < word_count || dword_value_capacity < dword_count) {
+        setError(Error::BufferTooSmall);
+        return last_error_;
     }
 
     size_t spec_size = (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
@@ -4273,7 +4283,7 @@ Error SlmpClient::beginWriteRandomWords(
         return last_error_;
     }
 
-    Error validate_error = validateDirectDeviceList(word_devices, word_count, plc_profile_);
+    Error validate_error = validateDirectDeviceList(word_devices, word_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -4284,7 +4294,7 @@ Error SlmpClient::beginWriteRandomWords(
             return last_error_;
         }
     }
-    validate_error = validateDirectDeviceList(dword_devices, dword_count, plc_profile_);
+    validate_error = validateDirectDeviceList(dword_devices, dword_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -4365,13 +4375,14 @@ Error SlmpClient::beginWriteRandomBits(
         return last_error_;
     }
 
-    Error validate_error = validateDirectDeviceList(bit_devices, bit_count, plc_profile_);
+    Error validate_error = validateDirectDeviceList(bit_devices, bit_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
     }
     for (size_t i = 0; i < bit_count; ++i) {
-        if (isReadOnlyDevice(bit_devices[i].code(), plc_profile_)) {
+        if (!isBitDeviceCode(bit_devices[i].code()) ||
+            isReadOnlyDevice(bit_devices[i].code(), plc_profile_)) {
             setError(Error::UnsupportedDevice);
             return last_error_;
         }
@@ -4439,12 +4450,14 @@ Error SlmpClient::beginReadBlock(
 
     size_t total_word_points = 0;
     size_t total_bit_points = 0;
-    Error validate_error = summarizeBlockReadList(word_blocks, word_block_count, total_word_points, plc_profile_);
+    Error validate_error = summarizeBlockReadList(
+        word_blocks, word_block_count, total_word_points, plc_profile_, compatibility_mode_, false);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
     }
-    validate_error = summarizeBlockReadList(bit_blocks, bit_block_count, total_bit_points, plc_profile_);
+    validate_error = summarizeBlockReadList(
+        bit_blocks, bit_block_count, total_bit_points, plc_profile_, compatibility_mode_, true);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -4555,12 +4568,14 @@ Error SlmpClient::beginWriteBlock(
 
     size_t total_word_points = 0;
     size_t total_bit_points = 0;
-    Error validate_error = summarizeBlockWriteList(word_blocks, word_block_count, total_word_points, plc_profile_);
+    Error validate_error = summarizeBlockWriteList(
+        word_blocks, word_block_count, total_word_points, plc_profile_, compatibility_mode_, false);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
     }
-    validate_error = summarizeBlockWriteList(bit_blocks, bit_block_count, total_bit_points, plc_profile_);
+    validate_error = summarizeBlockWriteList(
+        bit_blocks, bit_block_count, total_bit_points, plc_profile_, compatibility_mode_, true);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -5045,10 +5060,8 @@ Error SlmpClient::beginReadRandomExt(
         (dword_count > 0 && (dword_devices == nullptr || dword_values == nullptr))) {
         setError(Error::InvalidArgument); return last_error_;
     }
-    if (word_value_capacity < word_count || dword_value_capacity < dword_count) {
-        setError(Error::BufferTooSmall); return last_error_;
-    }
-    Error validate_error = validateExtRandomReadDevices(word_devices, word_count, dword_devices, dword_count);
+    Error validate_error = validateExtRandomReadDevices(
+        word_devices, word_count, dword_devices, dword_count, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -5060,6 +5073,9 @@ Error SlmpClient::beginReadRandomExt(
     for (size_t i = 0; i < dword_count; ++i) {
         guard_error = ensureExtProfileFeatureAllowed(dword_devices[i]);
         if (guard_error != Error::Ok) return guard_error;
+    }
+    if (word_value_capacity < word_count || dword_value_capacity < dword_count) {
+        setError(Error::BufferTooSmall); return last_error_;
     }
     bool use_ql_layout = false;
     validate_error = selectExtendedQlLayout(
@@ -5130,7 +5146,8 @@ Error SlmpClient::beginWriteRandomWordsExt(
         (dword_count > 0 && (dword_devices == nullptr || dword_values == nullptr))) {
         setError(Error::InvalidArgument); return last_error_;
     }
-    Error validate_error = validateExtRandomWriteWordDevices(word_devices, word_count, plc_profile_);
+    Error validate_error = validateExtRandomWriteWordDevices(
+        word_devices, word_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -5140,7 +5157,7 @@ Error SlmpClient::beginWriteRandomWordsExt(
         if (guard_error != Error::Ok) return guard_error;
     }
     for (size_t i = 0; i < dword_count; ++i) {
-        validate_error = validateExtDeviceSpec(dword_devices[i]);
+        validate_error = validateExtDeviceSpec(dword_devices[i], compatibility_mode_);
         if (validate_error != Error::Ok) {
             setError(validate_error);
             return last_error_;
@@ -5216,7 +5233,8 @@ Error SlmpClient::beginWriteRandomBitsExt(
         validateRandomBitWriteCount(bit_count, compatibility_mode_, true, plc_profile_) != Error::Ok) {
         setError(Error::InvalidArgument); return last_error_;
     }
-    Error validate_error = validateExtRandomBitWriteDevices(bit_devices, bit_count, plc_profile_);
+    Error validate_error = validateExtRandomBitWriteDevices(
+        bit_devices, bit_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -5285,9 +5303,9 @@ Error SlmpClient::beginRegisterMonitorDevices(
         setError(Error::InvalidArgument); return last_error_;
     }
 
-    Error validate_error = validateDirectDeviceList(word_devices, word_count, plc_profile_);
+    Error validate_error = validateDirectDeviceList(word_devices, word_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) { setError(validate_error); return last_error_; }
-    validate_error = validateDirectDeviceList(dword_devices, dword_count, plc_profile_);
+    validate_error = validateDirectDeviceList(dword_devices, dword_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) { setError(validate_error); return last_error_; }
     for (size_t i = 0; i < word_count; ++i) {
         if (isLongCounterContactDevice(word_devices[i].code())) {
@@ -5344,7 +5362,8 @@ Error SlmpClient::beginRegisterMonitorDevicesExt(
     if (validateRandomReadLikeCounts(word_count, dword_count, compatibility_mode_, true, plc_profile_, ProfileLimitKey::MonitorRegisterWord) != Error::Ok) {
         setError(Error::InvalidArgument); return last_error_;
     }
-    Error validate_error = validateExtMonitorDevices(word_devices, word_count, dword_devices, dword_count);
+    Error validate_error = validateExtMonitorDevices(
+        word_devices, word_count, dword_devices, dword_count, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;

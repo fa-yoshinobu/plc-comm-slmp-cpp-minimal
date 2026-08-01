@@ -52,7 +52,10 @@ constexpr uint16_t kPlcPort = 1025;
 constexpr auto kProfile = slmp::highlevel::PlcProfile::IqR;
 
 WiFiClient tcp;
-slmp::ArduinoClientTransport transport(tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport transport(
+    tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 
 uint8_t txBuffer[160] = {};
 uint8_t rxBuffer[160] = {};
@@ -71,7 +74,7 @@ void setup() {
 
 void loop() {
     slmp::highlevel::Value value;
-    const slmp::Error err = slmp::highlevel::readTyped(plc, kProfile, "D100:U", value);
+    const slmp::Error err = slmp::highlevel::readTyped(plc, "D100:U", value);
     if (err == slmp::Error::Ok) {
         Serial.printf("D100=%u\n", static_cast<unsigned>(value.u16));
     } else {

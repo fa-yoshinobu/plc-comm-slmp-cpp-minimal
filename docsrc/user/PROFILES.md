@@ -18,7 +18,18 @@ base profile. Store `canonical_name`, not `display_name`.
 
 Profile selection is the supported way to apply target-specific behavior. Pass
 the concrete profile to the `SlmpClient` constructor. Manual frame and
-compatibility settings do not imply a PLC model.
+compatibility settings do not imply a PLC model. `setManualProfile` exists only
+for controlled evidence collection and verification where the caller must
+select an explicit concrete profile, frame, and compatibility mode together.
+Normal runtime applications should use the profile-derived defaults.
+
+When `setManualProfile` is used, the selected compatibility mode is the wire
+contract for ordinary and embedded module-buffer device specifications:
+`Legacy` permits device numbers through `0xFFFFFF`, while `iQR` emits the
+32-bit form. An unrepresentable Legacy address returns
+`Error::InvalidArgument`, even when the concrete profile normally defaults to
+iQR. Link-direct `J` device specifications remain fixed at 24 bits in either
+mode.
 
 Verified hardware available for focused validation is maintained once in the
 shared [MELSEC SLMP profile catalog](https://github.com/fa-yoshinobu/plc-comm-slmp-profiles#verified-hardware-available-for-validation).
@@ -94,4 +105,7 @@ int main() {
 
 `SlmpClient` enables strict profile checks by default. With a selected profile, operations known to be unavailable for that PLC are rejected before sending. Leave this enabled for normal applications.
 
-Profile guard bypass is not exposed by the normal public API. Profile evidence collection uses separate maintainer tooling.
+`setManualProfile` is a controlled verification surface, not a general profile
+guard bypass. It retains the explicit profile and changes only the selected
+frame and compatibility encoding. Broader profile evidence collection uses
+separate maintainer tooling.

@@ -13,7 +13,10 @@ constexpr uint16_t kPlcPort = 1025;
 constexpr uint32_t kReadIntervalMs = 1000;
 
 WiFiClient g_tcp;
-slmp::ArduinoClientTransport g_transport(g_tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport g_transport(
+    g_tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 uint8_t g_tx_buffer[128] = {};
 uint8_t g_rx_buffer[128] = {};
 slmp::SlmpClient g_plc(g_transport, slmp::PlcProfile::IqR, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, g_tx_buffer, sizeof(g_tx_buffer), g_rx_buffer, sizeof(g_rx_buffer));

@@ -207,6 +207,11 @@ enum class DeviceCode : uint16_t {
     HG = 0x002E,            ///< Long Buffer Memory
 };
 
+/** @brief Return true when a device family has bit-addressable semantic units. */
+bool isBitDeviceCode(DeviceCode code) noexcept;
+/** @brief Return true when a device family has word-addressable semantic units. */
+bool isWordDeviceCode(DeviceCode code) noexcept;
+
 /**
  * @class DeviceAddress
  * @brief Immutable, profile-bound device code and wire address.
@@ -1296,15 +1301,6 @@ class SlmpClient {
     Error writeWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const uint16_t* values, size_t count);
     /** @brief Start async writeWordsModuleBuf. */
     Error beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const uint16_t* values, size_t count, uint32_t now_ms);
-    /** @brief Read bits from intelligent module buffer memory (sub 0x0081/0x0083). */
-    Error readBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool* out, size_t capacity);
-    /** @brief Start async readBitsModuleBuf. */
-    Error beginReadBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool* out, size_t capacity, uint32_t now_ms);
-    /** @brief Write bits to intelligent module buffer memory (sub 0x0081/0x0083). */
-    Error writeBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const bool* values, size_t count);
-    /** @brief Start async writeBitsModuleBuf. */
-    Error beginWriteBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const bool* values, size_t count, uint32_t now_ms);
-
     // --- Link Direct Device (CC-Link IE J/device, command 0x0401 sub 0x0080/0x0081) ---
 
     /**
@@ -1486,8 +1482,6 @@ class SlmpClient {
             ReadLongTimerStates,    ///< Reads LTN/LSTN words and projects contact/coil states.
             ReadModuleBufWords,     ///< Extended device read (module buffer), word subcommand (0x0080/0x0082)
             WriteModuleBufWords,    ///< Extended device write (module buffer), word subcommand (0x0080/0x0082)
-            ReadModuleBufBits,      ///< Extended device read (module buffer), bit subcommand (0x0081/0x0083)
-            WriteModuleBufBits,     ///< Extended device write (module buffer), bit subcommand (0x0081/0x0083)
             ReadLinkDirectWords,    ///< Link direct read, sub 0x0080
             WriteWordsLinkDirect,   ///< Link direct write words, sub 0x0080
             ReadLinkDirectBits,     ///< Link direct read bits, sub 0x0081

@@ -156,6 +156,24 @@ SLMP binary device codes (Subcommand dependent).
 | `G = 0x00AB` | Buffer Memory |
 | `HG = 0x002E` | Long Buffer Memory |
 
+#### Functions
+
+#### `isBitDeviceCode`
+
+```cpp
+bool slmp::isBitDeviceCode(DeviceCode code) noexcept
+```
+
+Return true when a device family has bit-addressable semantic units.
+
+#### `isWordDeviceCode`
+
+```cpp
+bool slmp::isWordDeviceCode(DeviceCode code) noexcept
+```
+
+Return true when a device family has word-addressable semantic units.
+
 ### API Group `SLMP_HighLevel`
 
 User-facing helpers layered on top of slmp::SlmpClient.
@@ -203,7 +221,6 @@ Read-plan batching strategy for one named address.
 | `Word` | Read through batched random word access |
 | `Dword` | Read through batched random dword access |
 | `BitInWord` | Read one bit from a batched word value |
-| `LongTimer` | Long-family route; rejected by the single-request named-read contract |
 
 #### `DeviceRangeCategory`
 
@@ -563,6 +580,8 @@ This separates address parsing from repeated polling. The resulting plan can be 
 
 Batchable word and dword devices are deduplicated automatically, so requesting D100:U, D100:S, and D100.3 results in one word-device entry in the compiled plan.
 
+Compilation applies the Random Read limit for family's canonical default compatibility mode. readNamed revalidates the effective client mode before transport, so a manually overridden compatibility mode can reject a plan that was valid for the profile default.
+
 addresses Caller-provided high-level addresses. family Explicit PLC profile used to parse every address. out Receives the compiled plan. Error::Ok on success.
 
 | Parameter | Description |
@@ -724,6 +743,26 @@ Root namespace for all SLMP communication components.
 ```cpp
 using slmp::TcpKeepAliveConfigurator = bool (*)(::Client& client, uint32_t idle_seconds)
 ```
+
+#### `ArduinoClientTransmitPolicy`
+
+```cpp
+using slmp::ArduinoClientTransmitPolicy = size_t (*)( ::Client& client, const uint8_t* data, size_t length)
+```
+
+#### Functions
+
+#### `writeArduinoClientWhenReady`
+
+```cpp
+size_t slmp::writeArduinoClientWhenReady(::Client &client, const uint8_t *data, size_t length)
+```
+
+Write only when the generic Arduino client reports immediate capacity.
+
+Bytes written, or zero when the client is not currently writable.
+
+Returns: Bytes written, or zero when the client is not currently writable.
 
 ### Namespace `slmp::dev`
 
@@ -944,17 +983,18 @@ Wraps classes like WiFiClient, EthernetClient, or GSMClient. Implements reliable
 #### `ArduinoClientTransport`
 
 ```cpp
-slmp::ArduinoClientTransport::ArduinoClientTransport(::Client &client, TcpKeepAliveConfigurator keepalive_configurator)
+slmp::ArduinoClientTransport::ArduinoClientTransport(::Client &client, TcpKeepAliveConfigurator keepalive_configurator, ArduinoClientTransmitPolicy transmit_policy)
 ```
 
 Wrap an existing Arduino Client.
 
-client Reference to an Arduino Client object (e.g., WiFiClient). keepalive_configurator Platform adapter that applies the fixed 30-second TCP keepalive idle after connection.
+client Reference to an Arduino Client object (e.g., WiFiClient). keepalive_configurator Platform adapter that applies the fixed 30-second TCP keepalive idle after connection. transmit_policy Platform adapter that performs one demonstrably non-blocking transmit attempt.
 
 | Parameter | Description |
 | --- | --- |
 | `client` | Reference to an Arduino Client object (e.g., WiFiClient). |
 | `keepalive_configurator` | Platform adapter that applies the fixed 30-second TCP keepalive idle after connection. |
+| `transmit_policy` | Platform adapter that performs one demonstrably non-blocking transmit attempt. |
 
 #### `connect`
 
@@ -2430,38 +2470,6 @@ Error slmp::SlmpClient::beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uin
 ```
 
 Start async writeWordsModuleBuf.
-
-#### `readBitsModuleBuf`
-
-```cpp
-Error slmp::SlmpClient::readBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool *out, size_t capacity)
-```
-
-Read bits from intelligent module buffer memory (sub 0x0081/0x0083).
-
-#### `beginReadBitsModuleBuf`
-
-```cpp
-Error slmp::SlmpClient::beginReadBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool *out, size_t capacity, uint32_t now_ms)
-```
-
-Start async readBitsModuleBuf.
-
-#### `writeBitsModuleBuf`
-
-```cpp
-Error slmp::SlmpClient::writeBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const bool *values, size_t count)
-```
-
-Write bits to intelligent module buffer memory (sub 0x0081/0x0083).
-
-#### `beginWriteBitsModuleBuf`
-
-```cpp
-Error slmp::SlmpClient::beginWriteBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const bool *values, size_t count, uint32_t now_ms)
-```
-
-Start async writeBitsModuleBuf.
 
 #### `readWordsLinkDirect`
 
@@ -4100,8 +4108,6 @@ Lower 4-bit masked status code from SD203
 | `ReadLongTimerStates` | Reads LTN/LSTN words and projects contact/coil states |
 | `ReadModuleBufWords` | Extended device read (module buffer), word subcommand (0x0080/0x0082) |
 | `WriteModuleBufWords` | Extended device write (module buffer), word subcommand (0x0080/0x0082) |
-| `ReadModuleBufBits` | Extended device read (module buffer), bit subcommand (0x0081/0x0083) |
-| `WriteModuleBufBits` | Extended device write (module buffer), bit subcommand (0x0081/0x0083) |
 | `ReadLinkDirectWords` | Link direct read, sub 0x0080 |
 | `WriteWordsLinkDirect` | Link direct write words, sub 0x0080 |
 | `ReadLinkDirectBits` | Link direct read bits, sub 0x0081 |

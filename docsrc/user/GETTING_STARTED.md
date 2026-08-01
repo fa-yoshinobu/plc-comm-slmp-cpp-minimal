@@ -69,7 +69,10 @@ constexpr uint16_t kPlcPort = 1025;
 constexpr auto kProfile = slmp::highlevel::PlcProfile::IqR;
 
 WiFiClient tcp;
-slmp::ArduinoClientTransport transport(tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport transport(
+    tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 
 uint8_t txBuffer[160] = {};
 uint8_t rxBuffer[160] = {};
@@ -90,7 +93,7 @@ void setup() {
 
 void loop() {
     slmp::highlevel::Value value;
-    const slmp::Error err = slmp::highlevel::readTyped(plc, kProfile, "D100:U", value);
+    const slmp::Error err = slmp::highlevel::readTyped(plc, "D100:U", value);
     if (err == slmp::Error::Ok) {
         Serial.printf("D100=%u\n", static_cast<unsigned>(value.u16));
     } else {
@@ -101,10 +104,13 @@ void loop() {
 }
 ```
 
-`ArduinoClientTransport` applies the common 30-second TCP keepalive idle after
-connection. The ESP32 helper above configures `WiFiClient`. For another Arduino
-network stack, supply a `TcpKeepAliveConfigurator` that applies the same idle;
-connection fails closed if the configurator is absent or unsuccessful.
+`ArduinoClientTransport` requires both a keepalive configurator and an explicit
+non-blocking transmit policy. The ESP32 helpers above configure the 30-second
+TCP keepalive idle and perform exactly one `MSG_DONTWAIT` socket send per write
+attempt. For another Arduino network stack, supply the keepalive configurator
+and use `writeArduinoClientWhenReady` only when its `availableForWrite()` result
+is a reliable immediate-capacity signal. A missing policy or a missing or failed
+keepalive configurator makes the connection fail.
 
 Expected serial output:
 
@@ -132,7 +138,10 @@ constexpr uint16_t kPlcPort = 1025;
 constexpr auto kProfile = slmp::highlevel::PlcProfile::IqR;
 
 WiFiClient tcp;
-slmp::ArduinoClientTransport transport(tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport transport(
+    tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 
 uint8_t txBuffer[160] = {};
 uint8_t rxBuffer[160] = {};
@@ -154,7 +163,6 @@ void loop() {
     if (!wroteOnce) {
         const slmp::Error writeErr = slmp::highlevel::writeTyped(
             plc,
-            kProfile,
             "D9000:U",
             slmp::highlevel::Value::u16Value(1234U));
         Serial.printf("write D9000: %s\n", slmp::errorString(writeErr));
@@ -162,7 +170,7 @@ void loop() {
     }
 
     slmp::highlevel::Value value;
-    const slmp::Error readErr = slmp::highlevel::readTyped(plc, kProfile, "D9000:U", value);
+    const slmp::Error readErr = slmp::highlevel::readTyped(plc, "D9000:U", value);
     if (readErr == slmp::Error::Ok) {
         Serial.printf("D9000=%u\n", static_cast<unsigned>(value.u16));
     }

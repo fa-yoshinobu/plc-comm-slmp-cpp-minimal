@@ -26,7 +26,12 @@ class FakeClient final : public Client {
         connected_ = false;
     }
     uint8_t connected() override { return connected_ ? 1U : 0U; }
-    size_t write(const uint8_t*, size_t length) override { return length; }
+    size_t write(const uint8_t*, size_t length) override {
+        ++write_calls_;
+        last_write_length_ = length;
+        return write_result_ <= length ? write_result_ : length;
+    }
+    int availableForWrite() override { return available_for_write_; }
     int read(uint8_t*, size_t) override { return read_result_; }
     int available() override { return 0; }
 
@@ -36,6 +41,10 @@ class FakeClient final : public Client {
     bool connected_ = false;
     bool stopped_ = false;
     int read_result_ = 0;
+    int available_for_write_ = 1024;
+    size_t write_result_ = static_cast<size_t>(-1);
+    size_t write_calls_ = 0U;
+    size_t last_write_length_ = 0U;
 };
 
 class FakeUdp final : public UDP {
@@ -154,7 +163,8 @@ std::vector<uint8_t> makeResponse(const std::vector<uint8_t>& request, uint16_t 
 int main() {
     {
         FakeClient client;
-        slmp::ArduinoClientTransport transport(client, acceptKeepAlive);
+        slmp::ArduinoClientTransport transport(
+            client, acceptKeepAlive, slmp::writeArduinoClientWhenReady);
         arduino_test::resetDelayObservations();
         transport.cooperativeWait(10U);
         assert(arduino_test::delay_calls == 1U);
@@ -175,13 +185,15 @@ int main() {
     {
         FakeClient client;
         client.read_result_ = -1;
-        slmp::ArduinoClientTransport transport(client, acceptKeepAlive);
+        slmp::ArduinoClientTransport transport(
+            client, acceptKeepAlive, slmp::writeArduinoClientWhenReady);
         uint8_t byte = 0U;
         assert(transport.read(&byte, 1U) == 0U);
     }
     {
         FakeClient client;
-        slmp::ArduinoClientTransport transport(client, acceptKeepAlive);
+        slmp::ArduinoClientTransport transport(
+            client, acceptKeepAlive, slmp::writeArduinoClientWhenReady);
         assert(!transport.connect("::1", 1025U));
         assert(!transport.connect("[::1]", 1025U));
         assert(!transport.connect("::ffff:192.0.2.1", 1025U));
@@ -197,7 +209,8 @@ int main() {
     }
     {
         FakeClient client;
-        slmp::ArduinoClientTransport transport(client, rejectKeepAlive);
+        slmp::ArduinoClientTransport transport(
+            client, rejectKeepAlive, slmp::writeArduinoClientWhenReady);
         assert(!transport.connect("192.0.2.1", 1025U));
         assert(g_idle_seconds == 30U);
         assert(!client.connected_);
@@ -205,10 +218,40 @@ int main() {
     }
     {
         FakeClient client;
-        slmp::ArduinoClientTransport transport(client, nullptr);
+        slmp::ArduinoClientTransport transport(
+            client, nullptr, slmp::writeArduinoClientWhenReady);
         assert(!transport.connect("192.0.2.1", 1025U));
         assert(!client.connected_);
         assert(client.stopped_);
+    }
+    {
+        FakeClient client;
+        slmp::ArduinoClientTransport transport(client, acceptKeepAlive, nullptr);
+        assert(!transport.connect("192.0.2.1", 1025U));
+        assert(client.connect_calls_ == 0U);
+        const uint8_t byte = 0x5AU;
+        assert(transport.write(&byte, 1U) == 0U);
+        assert(client.write_calls_ == 0U);
+    }
+    {
+        FakeClient client;
+        slmp::ArduinoClientTransport transport(
+            client, acceptKeepAlive, slmp::writeArduinoClientWhenReady);
+        const uint8_t bytes[] = {1U, 2U, 3U, 4U};
+
+        client.available_for_write_ = 0;
+        assert(transport.write(bytes, sizeof(bytes)) == 0U);
+        assert(client.write_calls_ == 0U);
+
+        client.available_for_write_ = -1;
+        assert(transport.write(bytes, sizeof(bytes)) == 0U);
+        assert(client.write_calls_ == 0U);
+
+        client.available_for_write_ = 2;
+        client.write_result_ = 2U;
+        assert(transport.write(bytes, sizeof(bytes)) == 2U);
+        assert(client.write_calls_ == 1U);
+        assert(client.last_write_length_ == 2U);
     }
     {
         FakeUdp first_udp;

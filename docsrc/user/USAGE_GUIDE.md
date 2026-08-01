@@ -14,6 +14,14 @@ random, typed, named, and bit-in-word operations. No numeric or string
 compatibility overload is provided. Packed bit-block words are a distinct
 wire-level input and remain `uint16_t` values.
 
+Semantic bit APIs accept only bit-addressable device families such as `M`,
+`X`, `Y`, and `B`. Word families such as `D`, `W`, `R`, `ZR`, `G`, and `HG`
+are rejected before request construction. Conversely, typed and named numeric
+or string values require word-addressable families. Use an explicit low-level
+word API when intentionally reading 16 packed bit-device states, and use `.n`
+or `writeBitInWord` for one bit inside a word device. The library never changes
+an invalid bit-unit call into a word mask or read-modify-write operation.
+
 ## Setup
 
 This complete TCP setup creates the transport, buffers, `slmp::SlmpClient`, and profile configuration.
@@ -36,7 +44,10 @@ constexpr uint16_t kTcpPort = 1025;
 constexpr auto kProfile = slmp::highlevel::PlcProfile::IqR;
 
 WiFiClient tcp;
-slmp::ArduinoClientTransport transport(tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport transport(
+    tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 
 uint8_t txBuffer[160] = {};
 uint8_t rxBuffer[160] = {};
@@ -58,10 +69,14 @@ void loop() {
 }
 ```
 
-The TCP adapter applies a 30-second keepalive idle after connecting. The ESP32
-helper configures `WiFiClient`; other Arduino network stacks must provide an
-equivalent `TcpKeepAliveConfigurator`. A missing or failed configurator closes
-the socket and makes `connect` fail.
+The TCP adapter requires a keepalive configurator and an explicit non-blocking
+transmit policy. On ESP32, use the supplied helpers shown above: the transmit
+helper performs one `MSG_DONTWAIT` socket send without waiting or retrying. For
+another Arduino stack, `writeArduinoClientWhenReady` calls `Client::write()`
+only after `availableForWrite()` reports positive immediate capacity and caps
+the call to that capacity. Do not use it when that platform cannot guarantee
+the readiness meaning. Missing policies and missing or failed keepalive setup
+make the connection fail.
 
 ## Routing / target station
 
@@ -188,7 +203,7 @@ If your PLC route uses remote password protection, unlock after connecting and l
 slmp::Error err = plc.remotePasswordUnlock("secret");
 if (err == slmp::Error::Ok) {
     slmp::highlevel::Value value;
-    err = slmp::highlevel::readTyped(plc, kProfile, "D100:U", value);
+    err = slmp::highlevel::readTyped(plc, "D100:U", value);
     plc.remotePasswordLock("secret");
 }
 ```
@@ -204,7 +219,7 @@ Read `lastEndCode()` for the PLC response code and `lastErrorInfo()` when the PL
 
 ```cpp
 slmp::highlevel::Value value;
-const slmp::Error err = slmp::highlevel::readTyped(plc, kProfile, "D100:U", value);
+const slmp::Error err = slmp::highlevel::readTyped(plc, "D100:U", value);
 if (err == slmp::Error::PlcError) {
     Serial.printf("SLMP end_code=0x%04X\n", plc.lastEndCode());
     if (plc.hasLastErrorInfo()) {
@@ -316,7 +331,10 @@ constexpr uint16_t kTcpPort = 1025;
 constexpr auto kProfile = slmp::highlevel::PlcProfile::IqR;
 
 WiFiClient tcp;
-slmp::ArduinoClientTransport transport(tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport transport(
+    tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 uint8_t txBuffer[160] = {};
 uint8_t rxBuffer[160] = {};
 slmp::SlmpClient plc(transport, kProfile, slmp::TargetAddress{0x00, 0xFF, slmp::module_io::OwnStation, 0x00}, txBuffer, sizeof(txBuffer), rxBuffer, sizeof(rxBuffer));
@@ -332,7 +350,7 @@ void setup() {
 
 void loop() {
     slmp::highlevel::Value value;
-    const slmp::Error err = slmp::highlevel::readTyped(plc, kProfile, "D100:U", value);
+    const slmp::Error err = slmp::highlevel::readTyped(plc, "D100:U", value);
     if (err == slmp::Error::Ok) {
         Serial.printf("D100=%u\n", static_cast<unsigned>(value.u16));
     } else {
@@ -361,7 +379,10 @@ constexpr uint16_t kTcpPort = 1025;
 constexpr auto kProfile = slmp::highlevel::PlcProfile::IqR;
 
 WiFiClient tcp;
-slmp::ArduinoClientTransport transport(tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport transport(
+    tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 uint8_t txBuffer[160] = {};
 uint8_t rxBuffer[160] = {};
 slmp::SlmpClient plc(transport, kProfile, slmp::TargetAddress{0x00, 0xFF, slmp::module_io::OwnStation, 0x00}, txBuffer, sizeof(txBuffer), rxBuffer, sizeof(rxBuffer));
@@ -380,7 +401,6 @@ void loop() {
     if (!wroteOnce) {
         const slmp::Error err = slmp::highlevel::writeTyped(
             plc,
-            kProfile,
             "D9000:U",
             slmp::highlevel::Value::u16Value(321U));
         Serial.printf("write D9000: %s\n", slmp::errorString(err));
@@ -394,7 +414,10 @@ void loop() {
 
 `slmp::highlevel::readNamed` reads mixed addresses in caller order using one
 random-read request. Plans containing fallback or long-timer routes are
-rejected before transport. `slmp::highlevel::writeNamed` sends one random
+rejected during plan compilation, before transport. Use `readTyped` or the
+dedicated long-timer helpers for those route-specific scalar reads. `LCN`
+current values use `readTyped`/Random DWord, while `LCS` and `LCC` states use
+`readTyped`/Direct bit access. `slmp::highlevel::writeNamed` sends one random
 word/DWord request or one random-bit request; mixed families and bit-in-word
 read-modify-write are rejected.
 Executing a hand-built `ReadPlan` verifies that every entry appears in the
@@ -419,7 +442,10 @@ constexpr uint16_t kTcpPort = 1025;
 constexpr auto kProfile = slmp::highlevel::PlcProfile::IqR;
 
 WiFiClient tcp;
-slmp::ArduinoClientTransport transport(tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport transport(
+    tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 uint8_t txBuffer[192] = {};
 uint8_t rxBuffer[192] = {};
 slmp::SlmpClient plc(transport, kProfile, slmp::TargetAddress{0x00, 0xFF, slmp::module_io::OwnStation, 0x00}, txBuffer, sizeof(txBuffer), rxBuffer, sizeof(rxBuffer));
@@ -498,7 +524,10 @@ constexpr uint16_t kTcpPort = 1025;
 constexpr auto kProfile = slmp::highlevel::PlcProfile::IqR;
 
 WiFiClient tcp;
-slmp::ArduinoClientTransport transport(tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport transport(
+    tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 uint8_t txBuffer[192] = {};
 uint8_t rxBuffer[192] = {};
 slmp::SlmpClient plc(transport, kProfile, slmp::TargetAddress{0x00, 0xFF, slmp::module_io::OwnStation, 0x00}, txBuffer, sizeof(txBuffer), rxBuffer, sizeof(rxBuffer));
@@ -552,7 +581,10 @@ constexpr uint16_t kTcpPort = 1025;
 constexpr auto kProfile = slmp::highlevel::PlcProfile::IqR;
 
 WiFiClient tcp;
-slmp::ArduinoClientTransport transport(tcp, slmp::configureEsp32WifiClientKeepAlive);
+slmp::ArduinoClientTransport transport(
+    tcp,
+    slmp::configureEsp32WifiClientKeepAlive,
+    slmp::writeEsp32WifiClientNonBlocking);
 uint8_t txBuffer[192] = {};
 uint8_t rxBuffer[192] = {};
 slmp::SlmpClient plc(transport, kProfile, slmp::TargetAddress{0x00, 0xFF, slmp::module_io::OwnStation, 0x00}, txBuffer, sizeof(txBuffer), rxBuffer, sizeof(rxBuffer));
@@ -591,6 +623,16 @@ void loop() {
 
 `LTN`, `LSTN`, `LCN`, and `LZ` are 32-bit families in the high-level API. Use `slmp::highlevel::ValueType::U32` or `slmp::highlevel::ValueType::S32`.
 
+`LTN` and `LSTN` use route-specific Direct helpers and are not valid inputs to
+`readNamed`, `compileReadPlan`, or `Poller`. `LCN` and `LZ` use canonical Random
+DWord access and remain valid in a named plan. A named plan must be
+representable as exactly one canonical Random Read request.
+
+`compileReadPlan` applies the selected profile's canonical/default
+compatibility-mode limit. `readNamed` also revalidates the connected client's
+effective compatibility mode before transport; a manual compatibility override
+can therefore reject a plan that compiled for the profile default.
+
 | Family | Unsigned form | Signed form | Caution |
 | --- | --- | --- | --- |
 | `LTN` | `LTN0:D` | `LTN0:L` | Plain 16-bit access yields wrong data. |
@@ -611,6 +653,11 @@ void loop() {
 | `.n` | One bit inside a word device, where `n` is hexadecimal `0` through `F`. | `D50.3` |
 
 Named addresses used with `readTyped(address)`, `readNamed`, `writeNamed`, and `Poller` must include the intended type, for example `D100:U` or `M1000:BIT`.
+
+The module-buffer route names only word-addressable `G` and `HG`. Use
+`readWordsModuleBuf` and `writeWordsModuleBuf`; there is no module-buffer bit
+API. Qualified `G/HG` entries are likewise invalid in Extended Random bit
+writes.
 
 ## Label data lengths
 
