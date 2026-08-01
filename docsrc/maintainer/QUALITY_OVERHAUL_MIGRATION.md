@@ -1199,3 +1199,123 @@ Acceptance criteria:
   direct `Client::write()` fallback would contradict the approved explicit
   non-blocking policy contract.
 - Duplicate findings: none. Deferred findings: none.
+
+## SLMP-SPAN-20260801 — Wire address span validation
+
+Scope: direct word, bit, DWord, and float32 operations; Random and Monitor
+DWord entries; word and packed-bit Blocks; module-buffer and link-direct
+contiguous operations; Extended Random and Monitor entries; synchronous and
+asynchronous entry points; generated API documentation and user guidance.
+
+Target contract: calculate every mechanically defined device span with a wide
+integer before request construction. Legacy/Q-L device specifications must end
+at or below `0xFFFFFF`; iQ-R specifications must end at or below
+`0xFFFFFFFF`. Direct-bit points consume one device number. Ordinary word-device
+words consume one and DWords/float32 values consume two; word-unit access to a
+bit device consumes sixteen per word and thirty-two per DWord. Packed bit-block
+points consume sixteen. Native long/DWord families use their protocol-defined
+logical widths, including four LTN/LSTN current words per timer. Link-direct
+entries always use the 24-bit Q/L layout regardless of the client's normal
+compatibility mode. This is a wire-representability rule, not a PLC-profile
+usable-range guard.
+
+Compatibility impact: a range that was formerly encoded even though its end
+crossed the selected wire namespace now returns `Error::InvalidArgument`
+without beginning transport. Wire-representable requests and addresses above a
+profile catalog's practical range remain unaffected.
+
+Acceptance criteria:
+
+1. In both 24-bit and 32-bit modes, one word or one direct bit at the maximum
+   address is accepted while two points are rejected before transport.
+2. One ordinary DWord at maximum minus one is accepted; two DWords there and
+   one DWord at maximum are rejected before transport.
+3. Packed bit-word, packed bit-DWord, native long/DWord, Random/Monitor,
+   Blocks, module-buffer/link-direct, and Extended Random/Monitor routes use
+   their protocol-defined device consumption without a common-width shortcut.
+4. Rejection does not publish a request, start asynchronous state, or increase
+   request/byte counters.
+5. No device-range catalog upper bound is introduced as a transport guard.
+6. Random, Extended Random, and Block write-overlap checks use the same
+   route-specific widths, rejecting packed-bit overlap while accepting adjacent
+   native DWord devices.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Relevant static checks, unit tests, integration tests, examples, and package/build checks passed.
+- [x] Codex self-review completed against the approved contract and cross-language consistency requirements.
+- [x] Live PLC verification is not required; wire-boundary arithmetic, validation order, state admission, and traffic accounting are deterministic local properties.
+- [x] Documentation, migration notes, changelog, and generated API reference agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## SLMP-CPP-LONG-SIZE-20260801 — Wide long-timer point arithmetic
+
+Scope: long-timer and long-retentive-timer point validation, request word-count
+calculation, response byte-count calculation, and coil/contact projection
+helpers.
+
+Target contract: validate the selected profile's protocol point limit before
+converting logical long-timer points into four wire words and eight response
+bytes. Perform intermediate calculations in `uint64_t` so their outcome does
+not depend on `size_t` width.
+
+Compatibility impact: invalid large point counts that could formerly wrap on a
+small-`size_t` target now return `Error::InvalidArgument` before request or
+asynchronous-state construction. Valid point counts are unchanged.
+
+Acceptance criteria:
+
+1. The maximum valid 240 logical points encode exactly 960 word points and a
+   1,920-byte response bound for both long-timer families.
+2. 241 points and 16,385 points (which would wrap a 16-bit four-times
+   calculation) are rejected before transport for both families.
+3. Rejection does not publish a request, start asynchronous state, or increase
+   request/byte counters.
+4. Host and maintained embedded builds compile the same wide-arithmetic path.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Relevant static checks, unit tests, integration tests, examples, and package/build checks passed.
+- [x] Codex self-review completed against the approved contract and cross-language consistency requirements.
+- [x] Live PLC verification is not required; point-limit and capacity arithmetic are deterministic local properties.
+- [x] Documentation, migration notes, changelog, and generated API reference agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+### 2026-08-01 focused verification evidence and self-review disposition
+
+- Final current-worktree verification passed `run_ci.bat --with-platformio`,
+  both maintained ESP32 sample builds, static analysis for every configured
+  PlatformIO environment, all socket-integration scenarios, generated-API
+  freshness, and the host/Arduino test binaries.
+- The PlatformIO consumer package content/build check and the isolated
+  current-worktree source-archive contract both passed.
+- MSVC built the current library and assertion-enabled host regression binary;
+  `slmp_minimal_tests` passed after every accepted correction.
+- The API generator regression passed and the generated API reference freshness
+  check passed. `git diff --check` passed.
+- Accepted and corrected: Direct, Random, Monitor, Block, module-buffer,
+  link-direct, and Extended routes initially lacked a complete end-address
+  check or used one common width. They now use ordinary word/DWord, packed-bit,
+  native long/DWord, and link-layout-specific consumption.
+- Accepted and corrected: Random, Extended Random, and Block write-overlap
+  checks retained fixed one/two-point widths. They now share the route-specific
+  consumption model, with packed overlap and adjacent native-DWord regressions.
+- Accepted and corrected: link-direct word read reported output capacity before
+  an invalid wire span. Semantic/span validation now precedes capacity.
+- Accepted and corrected: the generated class reference omitted the span
+  contract because the Doxygen paragraph followed example sections. The
+  contract is now in a generated position and has generator assertions;
+  link-direct's fixed 24-bit layout is explicit.
+- Accepted and corrected: long-timer tests did not prove the exact 1,920-byte
+  response bound or every state projection helper. Exact/one-byte-short RX
+  capacities, both timer families, and all four state helpers are covered.
+- Accepted and corrected: the explicit high-level bit-in-word RMW admitted its
+  read and write separately, so an invalid write route or a write-frame
+  capacity failure could occur after the read had already reached transport.
+  It now preflights both requests before the read, with zero-send and valid
+  two-request regressions.
+- Rejected: integer-overflow, asynchronous-state mutation, traffic-counter
+  mutation, and other high-level bypass concerns do not remain after wide
+  subtraction-based span validation, complete RMW admission, and pre-encoding
+  enforcement.
+- Duplicate findings: none. Deferred findings: none.

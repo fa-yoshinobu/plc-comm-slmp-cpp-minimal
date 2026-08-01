@@ -28,6 +28,10 @@
  */
 namespace slmp {
 
+namespace detail {
+struct SlmpClientAccess;
+}
+
 /** @brief Immutable lifetime traffic-counter snapshot for one client. */
 struct TrafficStats {
     uint64_t request_count;  ///< Complete request frames accepted by the transport.
@@ -717,6 +721,23 @@ class ITransport {
  * Use this class directly when you want deterministic firmware behavior.
  * If you prefer string device addresses such as `D100` or `D200:F`, see the
  * optional helper facade in @ref slmp_high_level.h.
+ *
+ * Each low-level operation emits at most one SLMP request and never splits or
+ * retries automatically. The client preflights its complete request frame,
+ * maximum response frame, and caller output capacity before encoding or
+ * transport activity. A device range must also fit the selected wire-format
+ * namespace: Legacy/Q-L specifications end at `0xFFFFFF`, while iQ-R
+ * specifications end at `0xFFFFFFFF`. Link-direct device specifications are
+ * always Q/L layout and therefore always end at `0xFFFFFF`. An ordinary
+ * word-device DWord or float32 consumes two device numbers. Word-unit access
+ * to a bit device consumes sixteen bit numbers per wire word, its DWord form
+ * consumes thirty-two, and one packed bit-block point also consumes sixteen.
+ * Native long/DWord families retain their protocol-defined logical-device
+ * widths. These wire checks do not impose a PLC model's usable device-range
+ * catalog. Only one operation may be active per instance; same-instance
+ * cross-thread invocation is unsupported. Synchronous methods call
+ * ITransport::cooperativeWait only after an update cycle makes no progress;
+ * asynchronous begin/update operation never calls that hook.
  * 
  * ### Synchronous Usage Example
  * @code
@@ -736,14 +757,6 @@ class ITransport {
  *     }
  * }
  * @endcode
- *
- * Each low-level operation emits at most one SLMP request and never splits or
- * retries automatically. The client preflights its complete request frame,
- * maximum response frame, and caller output capacity before encoding or
- * transport activity. Only one operation may be active per instance;
- * same-instance cross-thread invocation is unsupported. Synchronous methods
- * call ITransport::cooperativeWait only after an update cycle makes no
- * progress; asynchronous begin/update operation never calls that hook.
  */
 class SlmpClient {
   public:
@@ -1462,6 +1475,10 @@ class SlmpClient {
     );
 
   private:
+    friend struct detail::SlmpClientAccess;
+
+    Error validateWordReadWriteAdmission(const DeviceAddress& device);
+
     enum class State : uint8_t {
         Idle,
         Sending,

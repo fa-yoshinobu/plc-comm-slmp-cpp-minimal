@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release: Aligned artifact roles so the registry package contains consumer runtime, native API metadata, license, README, and ecosystem-native examples where applicable while excluding repository tests and maintainer tooling; the GitHub source archive retains tracked non-hardware validation and maintainer inputs.
 ### BREAKING
 
+- Library: Device requests now reject a contiguous range that crosses the selected wire-format address ceiling before request construction. Legacy/Q-L device specifications are limited to `0xFFFFFF` and iQ-R specifications to `0xFFFFFFFF`; the check uses each route's actual device consumption, including packed bit-word access, ordinary and native DWords, long-current blocks, and packed bit blocks.
+- Library: High-level bit-in-word read-modify-write now preflights both the read and write requests, including route, wire span, write policy, and buffer capacity, before the initial read can reach transport.
 - Library: `ArduinoClientTransport` now requires an explicit non-blocking transmit policy in addition to the keepalive configurator. ESP32 uses one `MSG_DONTWAIT` socket send attempt; generic clients may use the readiness policy only when `availableForWrite()` reliably reports immediate capacity. There is no direct blocking `Client::write()` fallback.
 - Library: Semantic bit APIs now reject every word-addressable device family before request construction, while typed/named numeric values reject bit-device families. Explicit low-level word access to packed bit devices remains supported, and word-device bit access remains explicit through `.n` or `writeBitInWord`.
 - Library: Removed `beginReadBitsModuleBuf`, `readBitsModuleBuf`, `beginWriteBitsModuleBuf`, and `writeBitsModuleBuf`; module-buffer `G/HG` routes are word-addressable and use the retained word methods.
@@ -56,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Library: Random, Extended Random, and Block write-overlap checks now use the same route-specific device widths as span validation, detecting packed-bit overlap without falsely overlapping adjacent native DWord devices.
+- Library: Long-timer and long-retentive-timer point limits are validated before converting points to word and response-byte counts, with wide intermediate arithmetic that cannot wrap on a 16-bit `size_t` target.
 - Library: `ExtDeviceSpec` now uses named union payload types so the public header compiles as strict ISO C++17 under Clang without language extensions.
 - Library: Array label reads now accept the documented six-bit/two-byte response shape and reject count, unit, logical-length, truncation, and trailing-data mismatches. Random label reads reject zero or odd result lengths while preserving unknown data type IDs and spare values.
 - Library: Enforced command-payload limits of 65,529 bytes for stream transports, 65,492 bytes for Arduino UDP 3E, and 65,488 bytes for Arduino UDP 4E without truncation or automatic splitting.

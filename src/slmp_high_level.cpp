@@ -11,6 +11,18 @@
 #include <unordered_map>
 
 namespace slmp {
+
+namespace detail {
+
+struct SlmpClientAccess {
+    static Error validateWordReadWriteAdmission(
+        SlmpClient& client, const DeviceAddress& device) {
+        return client.validateWordReadWriteAdmission(device);
+    }
+};
+
+}  // namespace detail
+
 namespace highlevel {
 
 namespace {
@@ -1774,6 +1786,8 @@ static Error writeBitInWordImpl(SlmpClient& client, const PlcProfile* family, co
     Error err = parseDeviceOnly(device, base, &meta, family);
     if (err != Error::Ok) return err;
     if (isBitDeviceCode(meta->code)) return Error::InvalidArgument;
+    err = detail::SlmpClientAccess::validateWordReadWriteAdmission(client, base);
+    if (err != Error::Ok) return err;
 
     uint16_t word = 0U;
     err = client.readOneWord(base, word);
