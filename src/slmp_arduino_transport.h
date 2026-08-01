@@ -149,6 +149,13 @@ class ArduinoClientTransport : public ITransport {
         return client_.available();
     }
 
+    /** @brief Yield to the Arduino scheduler/network stack for at most the supplied bound. */
+    void cooperativeWait(uint32_t maximum_wait_ms) override {
+        if (maximum_wait_ms > 0U) {
+            delay(maximum_wait_ms > 1U ? 1U : maximum_wait_ms);
+        }
+    }
+
     /** @brief TCP is stream-oriented and has no datagram boundary. */
     bool currentDatagramBytesRemaining(size_t& bytes) const override {
         (void)bytes;
@@ -293,6 +300,13 @@ class ArduinoUdpTransport : public ITransport {
             packet_available_ = packet_bytes;
         }
         return packet_available_;
+    }
+
+    /** @brief Yield to the Arduino scheduler/network stack for at most the supplied bound. */
+    void cooperativeWait(uint32_t maximum_wait_ms) override {
+        if (maximum_wait_ms > 0U) {
+            delay(maximum_wait_ms > 1U ? 1U : maximum_wait_ms);
+        }
     }
 
     /** @brief Report the unread bytes in the currently parsed UDP datagram. */

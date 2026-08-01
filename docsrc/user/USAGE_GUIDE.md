@@ -229,6 +229,19 @@ successful reconnect.
 behavior belong to the selected `ITransport`; `setTimeoutMs()` controls the
 SLMP transaction after connection, not a portable connection deadline.
 
+Synchronous request methods use one library-owned wait loop. After `update()`
+leaves an active request without sending, receiving, completing, or failing,
+the loop calls `ITransport::cooperativeWait(maximum_wait_ms)`. The supplied
+bound never exceeds the remaining transaction deadline. A custom transport
+must implement this required method by yielding to its scheduler/network stack
+or waiting for relevant I/O readiness, may return early, and must not send,
+receive, retry, complete, or otherwise mutate the active SLMP request. An empty
+no-op implementation that permits an unbounded tight spin is not supported.
+
+Asynchronous `begin*`/`update()` operation remains entirely caller-driven and
+never invokes `cooperativeWait()`. The application chooses its own task,
+event-loop, or scheduler cadence between `update()` calls.
+
 A read that expires returns `slmp::Error::Timeout`. Closing an active read
 returns `slmp::Error::Closed`. If any byte of a state-changing request may have
 been sent and confirmation then fails, the result is

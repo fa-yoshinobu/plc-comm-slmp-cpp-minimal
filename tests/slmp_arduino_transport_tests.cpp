@@ -154,6 +154,26 @@ std::vector<uint8_t> makeResponse(const std::vector<uint8_t>& request, uint16_t 
 int main() {
     {
         FakeClient client;
+        slmp::ArduinoClientTransport transport(client, acceptKeepAlive);
+        arduino_test::resetDelayObservations();
+        transport.cooperativeWait(10U);
+        assert(arduino_test::delay_calls == 1U);
+        assert(arduino_test::last_delay_ms == 1U);
+        transport.cooperativeWait(0U);
+        assert(arduino_test::delay_calls == 1U);
+    }
+    {
+        FakeUdp udp;
+        slmp::ArduinoUdpTransport transport(udp);
+        arduino_test::resetDelayObservations();
+        transport.cooperativeWait(1U);
+        assert(arduino_test::delay_calls == 1U);
+        assert(arduino_test::last_delay_ms == 1U);
+        transport.cooperativeWait(0U);
+        assert(arduino_test::delay_calls == 1U);
+    }
+    {
+        FakeClient client;
         client.read_result_ = -1;
         slmp::ArduinoClientTransport transport(client, acceptKeepAlive);
         uint8_t byte = 0U;

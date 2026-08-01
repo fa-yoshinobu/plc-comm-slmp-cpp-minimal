@@ -55,6 +55,7 @@ for unknown text and does not accept an empty or unspecified profile.
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <thread>
 
 #include <slmp_high_level.h>
 #include <slmp_minimal.h>
@@ -70,6 +71,7 @@ class NoopTransport final : public slmp::ITransport {
     size_t write(const uint8_t*, size_t) override { return 0U; }
     size_t read(uint8_t*, size_t) override { return 0U; }
     size_t available() override { return 0U; }
+    void cooperativeWait(uint32_t) override { std::this_thread::yield(); }
     bool currentDatagramBytesRemaining(size_t& bytes) const override {
         (void)bytes;
         return false;

@@ -57,6 +57,19 @@ inline uint32_t millis() {
     return now++;
 }
 
-inline void delay(uint32_t) {}
+namespace arduino_test {
+inline uint32_t delay_calls = 0U;
+inline uint32_t last_delay_ms = 0U;
+
+inline void resetDelayObservations() {
+    delay_calls = 0U;
+    last_delay_ms = 0U;
+}
+}  // namespace arduino_test
+
+inline void delay(uint32_t milliseconds) {
+    ++arduino_test::delay_calls;
+    arduino_test::last_delay_ms = milliseconds;
+}
 
 #endif

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release: Aligned artifact roles so the registry package contains consumer runtime, native API metadata, license, README, and ecosystem-native examples where applicable while excluding repository tests and maintainer tooling; the GitHub source archive retains tracked non-hardware validation and maintainer inputs.
 ### BREAKING
 
+- Library: Every custom `ITransport` must now implement `cooperativeWait(maximum_wait_ms)`. Synchronous operations use one library-owned driver that invokes this hook only when an active request made no progress and bounds it by the remaining absolute deadline; asynchronous `begin*`/`update()` operation never invokes it.
 - Library: Added dedicated `Error::Timeout`, `Error::Closed`, and `Error::OutcomeUnknown` classifications. A state-changing request that may have been transmitted but cannot be confirmed returns `OutcomeUnknown`, with `lastOutcomeUnknownReason()` retaining the timeout, close, transport, protocol, or buffer cause; callers must inspect PLC state and must not retry automatically.
 - Library: `connect()` now rejects an active client without closing or replacing its in-flight request, and a concurrent `begin*` rejection leaves the active request's public error state unchanged.
 - Library: The core rejects IPv6 literals before transport connection, and supplied Arduino TCP/UDP transports require numeric IPv4 literals. The `ITransport` contract is IPv4-only; hostname-capable custom transports must resolve and connect only to IPv4.
@@ -60,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- Tests: Added compile-time custom-transport enforcement and synchronous wait-driver coverage for immediate and repeated progress states, partial I/O, timeout bounds, read/state-changing success and failure, async exclusion, deadline wraparound, and Arduino scheduler yielding.
 - Tests: POSIX socket fixtures now distinguish `recv()` EOF from negative would-block errors, and the mock PLC performs an explicit socket shutdown so disconnect scenarios deterministically report transport failure instead of timing out.
 - Tests: Added pre-send versus post-send timeout, read versus state-changing outcome, local-close, concurrent admission, and MSVC Release CMake regressions for the machine-readable error contract.
 - Tests: Added core and Arduino transport rejection for IPv6, IPv4 hostname delegation, and IPv4-only socket resolver coverage.

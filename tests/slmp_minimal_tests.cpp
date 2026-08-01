@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <stdint.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -14,6 +15,8 @@
 #include <iterator>
 #include <set>
 #include <string>
+#include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "slmp_error_codes.h"
@@ -48,6 +51,18 @@ std::string readTextFile(const char* path) {
 
 void assertContains(const std::string& text, const char* needle) {
     assert(text.find(needle) != std::string::npos);
+}
+
+size_t countOccurrences(const std::string& text, const char* needle) {
+    size_t count = 0U;
+    size_t offset = 0U;
+    const size_t needle_length = std::strlen(needle);
+    assert(needle_length > 0U);
+    while ((offset = text.find(needle, offset)) != std::string::npos) {
+        ++count;
+        offset += needle_length;
+    }
+    return count;
 }
 
 void assertProfileDisplayName(const std::string& json, const char* profile_id, slmp::highlevel::PlcProfile profile) {
@@ -185,6 +200,28 @@ void driveAsyncUntilIdle(slmp::SlmpClient& plc, uint32_t now_ms, int max_steps =
     assert(!plc.isBusy());
 }
 
+class TransportWithoutCooperativeWait final : public slmp::ITransport {
+  public:
+    bool connect(const char*, uint16_t) override { return false; }
+    void close() override {}
+    bool connected() const override { return false; }
+    size_t maximumRequestFrameSize() const override { return static_cast<size_t>(-1); }
+    bool writeAll(const uint8_t*, size_t) override { return false; }
+    bool readExact(uint8_t*, size_t, uint32_t) override { return false; }
+    size_t write(const uint8_t*, size_t) override { return 0U; }
+    size_t read(uint8_t*, size_t) override { return 0U; }
+    size_t available() override { return 0U; }
+    bool currentDatagramBytesRemaining(size_t& bytes) const override {
+        (void)bytes;
+        return false;
+    }
+};
+
+static_assert(
+    std::is_abstract<TransportWithoutCooperativeWait>::value,
+    "ITransport implementations must provide cooperativeWait"
+);
+
 class MockTransport : public slmp::ITransport {
   public:
     bool connect(const char* host, uint16_t port) override {
@@ -212,6 +249,7 @@ class MockTransport : public slmp::ITransport {
     }
 
     bool writeAll(const uint8_t* data, size_t length) override {
+        ++write_all_calls_;
         if (fail_next_write_) {
             fail_next_write_ = false;
             connected_ = false;
@@ -223,6 +261,7 @@ class MockTransport : public slmp::ITransport {
     }
 
     bool readExact(uint8_t* data, size_t length, uint32_t) override {
+        ++read_exact_calls_;
         normalizeQueuedResponses();
         if (fail_next_read_) {
             fail_next_read_ = false;
@@ -240,6 +279,10 @@ class MockTransport : public slmp::ITransport {
 
     size_t write(const uint8_t* data, size_t length) override {
         ++write_calls_;
+        if (stalled_write_calls_remaining_ > 0U) {
+            --stalled_write_calls_remaining_;
+            return 0U;
+        }
         if (fail_write_call_ != 0U && write_calls_ == fail_write_call_) {
             connected_ = false;
             return 0U;
@@ -258,6 +301,7 @@ class MockTransport : public slmp::ITransport {
     }
 
     size_t read(uint8_t* data, size_t length) override {
+        ++read_calls_;
         normalizeQueuedResponses();
         if (fail_next_read_) {
             fail_next_read_ = false;
@@ -282,6 +326,16 @@ class MockTransport : public slmp::ITransport {
             return 0;
         }
         return queued_responses_.front().size() - read_offset_;
+    }
+
+    void cooperativeWait(uint32_t maximum_wait_ms) override {
+        ++cooperative_wait_calls_;
+        cooperative_wait_bounds_.push_back(maximum_wait_ms);
+        if (sleep_for_wait_bound_ && maximum_wait_ms > 0U) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(maximum_wait_ms));
+        } else {
+            std::this_thread::yield();
+        }
     }
 
     bool currentDatagramBytesRemaining(size_t& bytes) const override {
@@ -322,6 +376,14 @@ class MockTransport : public slmp::ITransport {
         maximum_request_frame_size_ = value;
     }
 
+    void setStalledWriteCalls(size_t value) {
+        stalled_write_calls_remaining_ = value;
+    }
+
+    void setSleepForWaitBound(bool value = true) {
+        sleep_for_wait_bound_ = value;
+    }
+
     const std::vector<uint8_t>& lastWrite() const {
         return last_write_;
     }
@@ -336,6 +398,22 @@ class MockTransport : public slmp::ITransport {
 
     size_t closeCalls() const {
         return close_calls_;
+    }
+
+    size_t writeCalls() const {
+        return write_all_calls_ + write_calls_;
+    }
+
+    size_t readCalls() const {
+        return read_exact_calls_ + read_calls_;
+    }
+
+    size_t cooperativeWaitCalls() const {
+        return cooperative_wait_calls_;
+    }
+
+    const std::vector<uint32_t>& cooperativeWaitBounds() const {
+        return cooperative_wait_bounds_;
     }
 
   private:
@@ -355,13 +433,22 @@ class MockTransport : public slmp::ITransport {
     std::deque<std::vector<uint8_t>> queued_responses_;
     size_t read_offset_ = 0;
     bool fail_next_write_ = false;
+    size_t write_all_calls_ = 0U;
     size_t write_calls_ = 0U;
     size_t fail_write_call_ = 0U;
     bool fail_next_read_ = false;
+    size_t read_exact_calls_ = 0U;
+    size_t read_calls_ = 0U;
     size_t max_write_size_ = static_cast<size_t>(-1);
     size_t max_read_size_ = static_cast<size_t>(-1);
     size_t maximum_request_frame_size_ = static_cast<size_t>(-1);
+    size_t stalled_write_calls_remaining_ = 0U;
+    size_t cooperative_wait_calls_ = 0U;
+    std::vector<uint32_t> cooperative_wait_bounds_;
+    bool sleep_for_wait_bound_ = false;
 };
+
+static_assert(!std::is_abstract<MockTransport>::value, "MockTransport must satisfy ITransport");
 
 struct DirectFunctionCase {
     const char* name;
@@ -5225,6 +5312,193 @@ void testCompleteFrameCapacityPreflightBoundaries() {
     }
 }
 
+void testCooperativeSynchronousWaitContract() {
+    const slmp::TargetAddress target{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
+    const slmp::DeviceAddress device =
+        slmp::dev::D(slmp::PlcProfile::IqR, slmp::dev::dec(100));
+
+    const std::string implementation = readTextFile("src/slmp_minimal.cpp");
+    assert(countOccurrences(implementation, "while (isBusy())") == 1U);
+    assert(countOccurrences(implementation, "transport_.cooperativeWait(") == 1U);
+    assert(implementation.find("update(getTimeMs())") == std::string::npos);
+
+    {
+        MockTransport transport;
+        const size_t writes_before = transport.writeCalls();
+        const size_t reads_before = transport.readCalls();
+        const bool connected_before = transport.connected();
+        transport.cooperativeWait(7U);
+        assert(transport.cooperativeWaitCalls() == 1U);
+        assert(transport.cooperativeWaitBounds().size() == 1U);
+        assert(transport.cooperativeWaitBounds()[0] == 7U);
+        assert(transport.writeCalls() == writes_before);
+        assert(transport.readCalls() == reads_before);
+        assert(transport.connected() == connected_before);
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        transport.queueResponse(
+            makeResponse(makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0x34U, 0x12U}));
+        uint16_t value = 0U;
+        assert(plc.readWords(device, 1U, &value, 1U) == slmp::Error::Ok);
+        assert(value == 0x1234U);
+        assert(transport.cooperativeWaitCalls() == 0U);
+    }
+
+    {
+        MockTransport transport;
+        transport.setStalledWriteCalls(3U);
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        assert(plc.setTimeoutMs(3000U) == slmp::Error::Ok);
+        transport.queueResponse(
+            makeResponse(makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0x78U, 0x56U}));
+        uint16_t value = 0U;
+        assert(plc.readWords(device, 1U, &value, 1U) == slmp::Error::Ok);
+        assert(value == 0x5678U);
+        assert(transport.cooperativeWaitCalls() == 3U);
+        assert(transport.cooperativeWaitBounds().size() == 3U);
+        for (uint32_t bound : transport.cooperativeWaitBounds()) {
+            assert(bound > 0U);
+            assert(bound <= 3000U);
+        }
+    }
+
+    {
+        MockTransport transport;
+        transport.setMaxWriteSize(1U);
+        transport.setMaxReadSize(1U);
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        transport.queueResponse(
+            makeResponse(makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0xBCU, 0x9AU}));
+        uint16_t value = 0U;
+        assert(plc.readWords(device, 1U, &value, 1U) == slmp::Error::Ok);
+        assert(value == 0x9ABCU);
+        assert(transport.cooperativeWaitCalls() == 0U);
+    }
+
+    {
+        MockTransport transport;
+        transport.setStalledWriteCalls(2U);
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        transport.queueResponse(
+            makeResponse(makeGenericRequest(0x1401U, 0x0002U), 0x0000U, {}));
+        const uint16_t value = 0x2468U;
+        assert(plc.writeWords(device, &value, 1U) == slmp::Error::Ok);
+        assert(transport.cooperativeWaitCalls() == 2U);
+    }
+
+    {
+        MockTransport transport;
+        transport.setStalledWriteCalls(100U);
+        transport.setSleepForWaitBound();
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        assert(plc.setTimeoutMs(2U) == slmp::Error::Ok);
+        uint16_t value = 0U;
+        assert(plc.readWords(device, 1U, &value, 1U) == slmp::Error::Timeout);
+        assert(transport.cooperativeWaitCalls() >= 1U);
+        for (uint32_t bound : transport.cooperativeWaitBounds()) {
+            assert(bound > 0U);
+            assert(bound <= 2U);
+        }
+    }
+
+    {
+        MockTransport transport;
+        transport.setFailWriteOnCall(1U);
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        uint16_t value = 0U;
+        assert(plc.readWords(device, 1U, &value, 1U) == slmp::Error::TransportError);
+        assert(transport.cooperativeWaitCalls() == 0U);
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        std::vector<uint8_t> malformed =
+            makeResponse(makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0x34U, 0x12U});
+        malformed[0] = 0x00U;
+        transport.queueResponse(malformed);
+        uint16_t value = 0U;
+        assert(plc.readWords(device, 1U, &value, 1U) == slmp::Error::ProtocolError);
+        assert(transport.cooperativeWaitCalls() == 0U);
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        std::vector<uint8_t> malformed =
+            makeResponse(makeGenericRequest(0x1401U, 0x0002U), 0x0000U, {});
+        malformed[0] = 0x00U;
+        transport.queueResponse(malformed);
+        const uint16_t value = 0x1357U;
+        assert(plc.writeWords(device, &value, 1U) == slmp::Error::OutcomeUnknown);
+        assert(plc.lastOutcomeUnknownReason() == slmp::Error::ProtocolError);
+        assert(transport.cooperativeWaitCalls() == 0U);
+    }
+
+    {
+        MockTransport transport;
+        transport.setStalledWriteCalls(1U);
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        uint16_t value = 0U;
+        assert(plc.beginReadWords(device, 1U, &value, 1U, 100U) == slmp::Error::Ok);
+        plc.update(100U);
+        plc.update(100U);
+        assert(plc.isBusy());
+        assert(transport.cooperativeWaitCalls() == 0U);
+        plc.close();
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        assert(plc.setTimeoutMs(3U) == slmp::Error::Ok);
+        uint16_t value = 0U;
+        const uint32_t first_write_ms = UINT32_MAX - 2U;
+        assert(plc.beginReadWords(device, 1U, &value, 1U, 1U) == slmp::Error::Ok);
+        plc.update(first_write_ms);
+        assert(plc.isBusy());
+        plc.update(UINT32_MAX);
+        assert(plc.isBusy());
+        plc.update(0U);
+        assert(!plc.isBusy());
+        assert(plc.lastError() == slmp::Error::Timeout);
+        assert(transport.cooperativeWaitCalls() == 0U);
+    }
+}
+
 void testBusyAdmissionAndInstanceIndependence() {
     const slmp::TargetAddress target{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
     const slmp::DeviceAddress device =
@@ -5327,6 +5601,7 @@ int main() {
     testTargetAndMonitoringTimerHeaders();
     testIpv4OnlyEndpointContract();
     testCompleteFrameCapacityPreflightBoundaries();
+    testCooperativeSynchronousWaitContract();
     testBusyAdmissionAndInstanceIndependence();
     testLongTimerStateProjectionDoesNotOverwriteResponse();
     testHgQualifiedDeviceNeverChangesUserSelectedRequestTarget();

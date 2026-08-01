@@ -1028,6 +1028,14 @@ size_t slmp::ArduinoClientTransport::available() override
 
 Check number of bytes available in the stream.
 
+#### `cooperativeWait`
+
+```cpp
+void slmp::ArduinoClientTransport::cooperativeWait(uint32_t maximum_wait_ms) override
+```
+
+Yield to the Arduino scheduler/network stack for at most the supplied bound.
+
 #### `currentDatagramBytesRemaining`
 
 ```cpp
@@ -1132,6 +1140,14 @@ size_t slmp::ArduinoUdpTransport::available() override
 ```
 
 Check if a new packet has arrived and return its size.
+
+#### `cooperativeWait`
+
+```cpp
+void slmp::ArduinoUdpTransport::cooperativeWait(uint32_t maximum_wait_ms) override
+```
+
+Yield to the Arduino scheduler/network stack for at most the supplied bound.
 
 #### `currentDatagramBytesRemaining`
 
@@ -1321,6 +1337,18 @@ virtual size_t slmp::ITransport::available()=0
 ```
 
 Check pending read data length.
+
+#### `cooperativeWait`
+
+```cpp
+virtual void slmp::ITransport::cooperativeWait(uint32_t maximum_wait_ms)=0
+```
+
+Cooperatively wait for transport or scheduler progress.
+
+Synchronous SlmpClient operations call this exactly once after an update cycle leaves an active request without protocol or transport progress. maximum_wait_ms is bounded by the remaining absolute transaction deadline. The implementation may return earlier, but must relinquish execution to the platform scheduler/network stack or block for relevant transport readiness, and must not return later than the supplied bound.
+
+This operation must not send, receive, complete, retry, replay, or otherwise mutate an SLMP request. An empty implementation that leaves a synchronous caller in an unbounded tight spin does not conform.
 
 #### `currentDatagramBytesRemaining`
 
