@@ -79,7 +79,8 @@ public:
         size_t sent = 0;
         while (sent < length) {
             int r = ::send(socket_, (const char*)data + sent, (int)(length - sent), 0);
-            if (r <= 0) {
+            if (r == 0) { close(); return false; }
+            if (r < 0) {
 #ifdef _WIN32
                 if (WSAGetLastError() == WSAEWOULDBLOCK) { std::this_thread::yield(); continue; }
 #else
@@ -97,7 +98,8 @@ public:
         while (received < length) {
             if (std::chrono::steady_clock::now() > deadline) return false;
             int r = ::recv(socket_, (char*)data + received, (int)(length - received), 0);
-            if (r <= 0) {
+            if (r == 0) { close(); return false; }
+            if (r < 0) {
 #ifdef _WIN32
                 if (WSAGetLastError() == WSAEWOULDBLOCK) { std::this_thread::yield(); continue; }
 #else
@@ -123,6 +125,7 @@ public:
     }
     size_t read(uint8_t* data, size_t length) override {
         int r = ::recv(socket_, (char*)data, (int)length, 0);
+        if (r == 0) { close(); return 0; }
         if (r < 0) {
 #ifdef _WIN32
             if (WSAGetLastError() == WSAEWOULDBLOCK) return 0;

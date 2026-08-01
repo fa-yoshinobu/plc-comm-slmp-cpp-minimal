@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Library: `ExtDeviceSpec` now uses named union payload types so the public header compiles as strict ISO C++17 under Clang without language extensions.
 - Library: Array label reads now accept the documented six-bit/two-byte response shape and reject count, unit, logical-length, truncation, and trailing-data mismatches. Random label reads reject zero or odd result lengths while preserving unknown data type IDs and spare values.
 - Library: Enforced command-payload limits of 65,529 bytes for stream transports, 65,492 bytes for Arduino UDP 3E, and 65,488 bytes for Arduino UDP 4E without truncation or automatic splitting.
 - Library: Named-address parsing now rejects decimal, hexadecimal, and iQ-F octal values above `uint32_t` instead of wrapping them during accumulation.
@@ -59,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Tests
 
+- Tests: POSIX socket fixtures now distinguish `recv()` EOF from negative would-block errors, and the mock PLC performs an explicit socket shutdown so disconnect scenarios deterministically report transport failure instead of timing out.
 - Tests: Added pre-send versus post-send timeout, read versus state-changing outcome, local-close, concurrent admission, and MSVC Release CMake regressions for the machine-readable error contract.
 - Tests: Added core and Arduino transport rejection for IPv6, IPv4 hostname delegation, and IPv4-only socket resolver coverage.
 - Tests: Added host-side bit and byte boundary vectors, pre-transport validation checks, and malformed label-response coverage.

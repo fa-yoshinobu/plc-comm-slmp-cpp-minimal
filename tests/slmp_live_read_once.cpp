@@ -179,7 +179,11 @@ class SocketTransport : public slmp::ITransport {
 #else
             const ssize_t received = ::recv(socket_, data + offset, length - offset, 0);
 #endif
-            if (received <= 0) {
+            if (received == 0) {
+                close();
+                return false;
+            }
+            if (received < 0) {
 #ifdef _WIN32
                 if (WSAGetLastError() == WSAEWOULDBLOCK) continue;
 #else
@@ -223,7 +227,11 @@ class SocketTransport : public slmp::ITransport {
 #else
         const ssize_t received = ::recv(socket_, data, length, 0);
 #endif
-        if (received <= 0) {
+        if (received == 0) {
+            close();
+            return 0;
+        }
+        if (received < 0) {
 #ifdef _WIN32
             if (WSAGetLastError() == WSAEWOULDBLOCK) return 0;
 #else

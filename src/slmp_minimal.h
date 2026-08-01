@@ -521,10 +521,22 @@ struct LabelRandomWritePoint {
  * Use the static factory methods to construct.
  */
 struct ExtDeviceSpec {
+    struct ModuleBufferAddress {
+        uint16_t slot;
+        bool use_hg;
+        uint32_t dev_no;
+    };
+
+    struct LinkDirectAddress {
+        uint8_t j_net;
+        DeviceCode code;
+        uint32_t dev_no;
+    };
+
     enum class Kind : uint8_t { ModuleBuf, LinkDirect } kind;
     union {
-        struct { uint16_t slot; bool use_hg; uint32_t dev_no; } mod;
-        struct { uint8_t j_net; DeviceCode code; uint32_t dev_no; } link;
+        ModuleBufferAddress mod;
+        LinkDirectAddress link;
     };
     /** @brief Construct a module buffer device (`U&#92;G` or `U&#92;HG`). */
     static inline ExtDeviceSpec moduleBuf(uint16_t slot, bool use_hg, uint32_t dev_no) noexcept {

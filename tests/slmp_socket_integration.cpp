@@ -195,7 +195,11 @@ class SocketTransport : public slmp::ITransport {
 #else
             const ssize_t received = ::recv(socket_, data + offset, length - offset, 0);
 #endif
-            if (received <= 0) {
+            if (received == 0) {
+                close();
+                return false;
+            }
+            if (received < 0) {
 #ifdef _WIN32
                 if (WSAGetLastError() == WSAEWOULDBLOCK) continue;
 #else
@@ -239,7 +243,11 @@ class SocketTransport : public slmp::ITransport {
 #else
         const ssize_t received = ::recv(socket_, data, length, 0);
 #endif
-        if (received <= 0) {
+        if (received == 0) {
+            close();
+            return 0;
+        }
+        if (received < 0) {
 #ifdef _WIN32
             if (WSAGetLastError() == WSAEWOULDBLOCK) return 0;
 #else
@@ -449,10 +457,22 @@ void testDisconnectDuringResponse(const char* host, uint16_t port) {
     require(plc.connect(host, port));
 
     slmp::TypeNameInfo type_name = {};
-    require(plc.readTypeName(type_name) == slmp::Error::Ok);
+    const slmp::Error type_name_error = plc.readTypeName(type_name);
+    if (type_name_error != slmp::Error::Ok) {
+        std::fprintf(stderr, "disconnect scenario: type-name error=%u connected=%d\n",
+                     static_cast<unsigned>(type_name_error), plc.connected() ? 1 : 0);
+    }
+    require(type_name_error == slmp::Error::Ok);
 
     uint16_t word = 0;
-    require(plc.readOneWord(slmp::dev::D(slmp::PlcProfile::IqR, slmp::dev::dec(100)), word) == slmp::Error::TransportError);
+    const slmp::Error read_error =
+        plc.readOneWord(slmp::dev::D(slmp::PlcProfile::IqR, slmp::dev::dec(100)), word);
+    if (read_error != slmp::Error::TransportError) {
+        std::fprintf(stderr, "disconnect scenario: read error=%u last=%u connected=%d\n",
+                     static_cast<unsigned>(read_error), static_cast<unsigned>(plc.lastError()),
+                     plc.connected() ? 1 : 0);
+    }
+    require(read_error == slmp::Error::TransportError);
     require(plc.lastError() == slmp::Error::TransportError);
     plc.close();
 }

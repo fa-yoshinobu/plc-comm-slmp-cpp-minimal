@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import socket
 import socketserver
 import threading
 import time
@@ -429,6 +430,10 @@ class MockPlcHandler(socketserver.BaseRequestHandler):
         if self.server.faults.should_disconnect(request_index):
             if self.server.verbose:
                 print(f"mock-plc: disconnecting on request {request_index}")
+            try:
+                self.request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             self.request.close()
             return None
 

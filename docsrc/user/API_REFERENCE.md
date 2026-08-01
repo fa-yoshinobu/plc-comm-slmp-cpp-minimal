@@ -3856,46 +3856,16 @@ Represents either a module buffer (U&#92;G / U&#92;HG) or link direct (J&#92;dev
 enum slmp::ExtDeviceSpec::Kind slmp::ExtDeviceSpec::kind
 ```
 
-#### `dev_no`
-
-```cpp
-uint32_t slmp::ExtDeviceSpec::dev_no
-```
-
 #### `mod`
 
 ```cpp
-struct slmp::ExtDeviceSpec slmp::ExtDeviceSpec::mod
-```
-
-#### `slot`
-
-```cpp
-uint16_t slmp::ExtDeviceSpec::slot
-```
-
-#### `use_hg`
-
-```cpp
-bool slmp::ExtDeviceSpec::use_hg
-```
-
-#### `code`
-
-```cpp
-DeviceCode slmp::ExtDeviceSpec::code
-```
-
-#### `j_net`
-
-```cpp
-uint8_t slmp::ExtDeviceSpec::j_net
+ModuleBufferAddress slmp::ExtDeviceSpec::mod
 ```
 
 #### `link`
 
 ```cpp
-struct slmp::ExtDeviceSpec slmp::ExtDeviceSpec::link
+LinkDirectAddress slmp::ExtDeviceSpec::link
 ```
 
 #### Member Functions
@@ -3915,6 +3885,50 @@ static ExtDeviceSpec slmp::ExtDeviceSpec::linkDirect(uint8_t j_net, DeviceCode c
 ```
 
 Construct a link direct device (J&#92;device).
+
+### Struct `slmp::ExtDeviceSpec::ModuleBufferAddress`
+
+#### Fields
+
+#### `slot`
+
+```cpp
+uint16_t slmp::ExtDeviceSpec::ModuleBufferAddress::slot
+```
+
+#### `use_hg`
+
+```cpp
+bool slmp::ExtDeviceSpec::ModuleBufferAddress::use_hg
+```
+
+#### `dev_no`
+
+```cpp
+uint32_t slmp::ExtDeviceSpec::ModuleBufferAddress::dev_no
+```
+
+### Struct `slmp::ExtDeviceSpec::LinkDirectAddress`
+
+#### Fields
+
+#### `j_net`
+
+```cpp
+uint8_t slmp::ExtDeviceSpec::LinkDirectAddress::j_net
+```
+
+#### `code`
+
+```cpp
+DeviceCode slmp::ExtDeviceSpec::LinkDirectAddress::code
+```
+
+#### `dev_no`
+
+```cpp
+uint32_t slmp::ExtDeviceSpec::LinkDirectAddress::dev_no
+```
 
 ### Struct `slmp::TargetAddress`
 
