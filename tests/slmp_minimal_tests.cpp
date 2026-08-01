@@ -12,6 +12,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <set>
 #include <string>
@@ -279,6 +280,9 @@ class MockTransport : public slmp::ITransport {
 
     size_t write(const uint8_t* data, size_t length) override {
         ++write_calls_;
+        if (write_hook_) {
+            write_hook_();
+        }
         if (stalled_write_calls_remaining_ > 0U) {
             --stalled_write_calls_remaining_;
             return 0U;
@@ -384,6 +388,10 @@ class MockTransport : public slmp::ITransport {
         sleep_for_wait_bound_ = value;
     }
 
+    void setWriteHook(std::function<void()> hook) {
+        write_hook_ = std::move(hook);
+    }
+
     const std::vector<uint8_t>& lastWrite() const {
         return last_write_;
     }
@@ -446,6 +454,7 @@ class MockTransport : public slmp::ITransport {
     size_t cooperative_wait_calls_ = 0U;
     std::vector<uint32_t> cooperative_wait_bounds_;
     bool sleep_for_wait_bound_ = false;
+    std::function<void()> write_hook_;
 };
 
 static_assert(!std::is_abstract<MockTransport>::value, "MockTransport must satisfy ITransport");
@@ -524,6 +533,18 @@ std::vector<uint8_t> makeGenericRequest3E(uint16_t command, uint16_t subcommand)
         static_cast<uint8_t>(command & 0xFFU), static_cast<uint8_t>((command >> 8) & 0xFFU),
         static_cast<uint8_t>(subcommand & 0xFFU), static_cast<uint8_t>((subcommand >> 8) & 0xFFU)
     };
+}
+
+std::vector<uint8_t> makeErrorInformationForRequest(const std::vector<uint8_t>& request) {
+    const bool frame3e = request.size() >= 15U && request[0] == 0x50U && request[1] == 0x00U;
+    const size_t route_offset = frame3e ? 2U : 6U;
+    const size_t command_offset = frame3e ? 11U : 15U;
+    assert(request.size() >= command_offset + 4U);
+    std::vector<uint8_t> info;
+    info.insert(info.end(), request.begin() + route_offset, request.begin() + route_offset + 5U);
+    info.insert(info.end(), request.begin() + command_offset, request.begin() + command_offset + 4U);
+    assert(info.size() == 9U);
+    return info;
 }
 
 void assertDirectRequestHeader(
@@ -1366,7 +1387,7 @@ void testPlcErrorAndStrings() {
         0x54, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x03, 0x00, 0x0E, 0x00, 0x10, 0x00,
         0x01, 0x04, 0x02, 0x00, 0x64, 0x00, 0x00, 0x00, 0xA8, 0x00, 0x01, 0x00
     };
-    const std::vector<uint8_t> error_info_data = {0x00, 0xFF, 0xFF, 0x03, 0x00, 0x01, 0x04, 0x01, 0x00};
+    const std::vector<uint8_t> error_info_data = {0x00, 0xFF, 0xFF, 0x03, 0x00, 0x01, 0x04, 0x02, 0x00};
     transport.queueResponse(makeResponse(provisional_request, 0xC051, error_info_data));
 
     uint16_t value = 0;
@@ -1378,7 +1399,7 @@ void testPlcErrorAndStrings() {
     assert(plc.lastErrorInfo().module_io == 0x03FFU);
     assert(plc.lastErrorInfo().multidrop == 0x00U);
     assert(plc.lastErrorInfo().command == 0x0401U);
-    assert(plc.lastErrorInfo().subcommand == 0x0001U);
+    assert(plc.lastErrorInfo().subcommand == 0x0002U);
     assert(std::memcmp(plc.lastErrorInfo().raw, error_info_data.data(), error_info_data.size()) == 0);
     assert(std::string(slmp::errorString(plc.lastError())) == "plc_error");
     assert(std::string(slmp::endCodeString(plc.lastEndCode())) == "slmp_end_code_c051");
@@ -1402,6 +1423,102 @@ void testPlcErrorAndStrings() {
     assert(slmp::isRemotePasswordEndCode(0xC201U));
     assert(slmp::isRemotePasswordEndCode(0xC810U));
     assert(!slmp::isRemotePasswordEndCode(0x4031U));
+}
+
+void testStructuredPlcErrorInformationMustMatchActiveRequest() {
+    const slmp::TargetAddress target{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
+    const slmp::DeviceAddress device =
+        slmp::dev::D(slmp::PlcProfile::IqR, slmp::dev::dec(100));
+    const slmp::FrameType frame_types[] = {slmp::FrameType::Frame3E, slmp::FrameType::Frame4E};
+    const size_t mismatch_offsets[] = {0U, 1U, 2U, 4U, 5U, 7U};
+
+    for (slmp::FrameType frame_type : frame_types) {
+        const auto request_for = [frame_type](uint16_t command, uint16_t subcommand) {
+            return frame_type == slmp::FrameType::Frame3E
+                ? makeGenericRequest3E(command, subcommand)
+                : makeGenericRequest(command, subcommand);
+        };
+
+        for (size_t mismatch_offset : mismatch_offsets) {
+            {
+                MockTransport transport;
+                uint8_t tx[256] = {};
+                uint8_t rx[256] = {};
+                slmp::SlmpClient plc(
+                    transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+                assert(plc.setManualProfile(
+                    slmp::PlcProfile::IqR, frame_type, slmp::CompatibilityMode::iQR) == slmp::Error::Ok);
+                const std::vector<uint8_t> request = request_for(0x0401U, 0x0002U);
+                std::vector<uint8_t> error_info = makeErrorInformationForRequest(request);
+                error_info[mismatch_offset] ^= 0x01U;
+                transport.queueResponse(makeResponseForRequest(request, 0xC051U, error_info));
+
+                uint16_t value = 0U;
+                assert(plc.readOneWord(device, value) == slmp::Error::ProtocolError);
+                assert(!plc.connected());
+                assert(!plc.isBusy());
+                assert(!plc.hasLastErrorInfo());
+                assert(plc.lastEndCode() == 0U);
+                assert(transport.writeCalls() == 1U);
+            }
+
+            {
+                MockTransport transport;
+                uint8_t tx[256] = {};
+                uint8_t rx[256] = {};
+                slmp::SlmpClient plc(
+                    transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+                assert(plc.setManualProfile(
+                    slmp::PlcProfile::IqR, frame_type, slmp::CompatibilityMode::iQR) == slmp::Error::Ok);
+                const std::vector<uint8_t> request = request_for(0x1401U, 0x0002U);
+                std::vector<uint8_t> error_info = makeErrorInformationForRequest(request);
+                error_info[mismatch_offset] ^= 0x01U;
+                transport.queueResponse(makeResponseForRequest(request, 0xC051U, error_info));
+
+                const uint16_t value = 0x1234U;
+                assert(plc.writeWords(device, &value, 1U) == slmp::Error::OutcomeUnknown);
+                assert(plc.lastOutcomeUnknownReason() == slmp::Error::ProtocolError);
+                assert(!plc.connected());
+                assert(!plc.isBusy());
+                assert(!plc.hasLastErrorInfo());
+                assert(plc.lastEndCode() == 0U);
+                assert(transport.writeCalls() == 1U);
+            }
+        }
+
+        for (size_t trailing_bytes : {0U, 2U}) {
+            MockTransport transport;
+            uint8_t tx[256] = {};
+            uint8_t rx[256] = {};
+            slmp::SlmpClient plc(
+                transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+            assert(plc.setManualProfile(
+                slmp::PlcProfile::IqR, frame_type, slmp::CompatibilityMode::iQR) == slmp::Error::Ok);
+            const std::vector<uint8_t> request = request_for(0x0401U, 0x0002U);
+            std::vector<uint8_t> error_info = makeErrorInformationForRequest(request);
+            if (trailing_bytes != 0U) {
+                error_info.push_back(0xAAU);
+                error_info.push_back(0x55U);
+            }
+            const std::vector<uint8_t> response = makeResponseForRequest(request, 0xC051U, error_info);
+            transport.queueResponse(response);
+
+            uint16_t value = 0U;
+            assert(plc.readOneWord(device, value) == slmp::Error::PlcError);
+            assert(plc.connected());
+            assert(plc.lastEndCode() == 0xC051U);
+            assert(plc.hasLastErrorInfo());
+            assert(plc.lastErrorInfo().command == 0x0401U);
+            assert(plc.lastErrorInfo().subcommand == 0x0002U);
+            assert(plc.lastResponseFrameLength() == response.size());
+            assert(std::memcmp(plc.lastResponseFrame(), response.data(), response.size()) == 0);
+            assert(std::memcmp(
+                plc.lastErrorInfo().raw,
+                error_info.data(),
+                sizeof(plc.lastErrorInfo().raw)) == 0);
+            assert(transport.writeCalls() == 1U);
+        }
+    }
 }
 
 void testPasswordAndWriteBlock() {
@@ -2624,6 +2741,174 @@ void testTimeoutCloseAndOutcomeUnknownClassification() {
     assert(std::string(slmp::errorString(slmp::Error::Timeout)) == "timeout");
     assert(std::string(slmp::errorString(slmp::Error::Closed)) == "closed");
     assert(std::string(slmp::errorString(slmp::Error::Busy)) == "busy");
+}
+
+void testTimeoutConfigurationIsIdleOnlyAndActiveDeadlineIsImmutable() {
+    const slmp::TargetAddress target{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
+    const slmp::DeviceAddress device =
+        slmp::dev::D(slmp::PlcProfile::IqR, slmp::dev::dec(100));
+
+    {
+        MockTransport transport;
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        for (uint32_t timeout : {1U, 1234U, UINT32_MAX}) {
+            assert(plc.setTimeoutMs(timeout) == slmp::Error::Ok);
+            assert(plc.timeoutMs() == timeout);
+        }
+        assert(plc.setTimeoutMs(0U) == slmp::Error::InvalidArgument);
+        assert(plc.timeoutMs() == UINT32_MAX);
+    }
+
+    {
+        MockTransport transport;
+        transport.setMaxWriteSize(0U);
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        assert(plc.setTimeoutMs(10U) == slmp::Error::Ok);
+        uint16_t value = 0U;
+        assert(plc.beginReadWords(device, 1U, &value, 1U, 1U) == slmp::Error::Ok);
+        assert(plc.setTimeoutMs(1000U) == slmp::Error::Busy);
+        assert(plc.setTimeoutMs(0U) == slmp::Error::Busy);
+        assert(plc.timeoutMs() == 10U);
+        assert(plc.setPlcProfile(slmp::PlcProfile::IqF) == slmp::Error::Busy);
+        assert(plc.setManualProfile(
+            slmp::PlcProfile::IqR,
+            slmp::FrameType::Frame3E,
+            slmp::CompatibilityMode::iQR) == slmp::Error::Busy);
+        plc.update(100U);
+        assert(plc.isBusy());
+        assert(plc.setTimeoutMs(1U) == slmp::Error::Busy);
+        plc.update(109U);
+        assert(plc.isBusy());
+        plc.update(110U);
+        assert(!plc.isBusy());
+        assert(plc.lastError() == slmp::Error::Timeout);
+        assert(plc.timeoutMs() == 10U);
+    }
+
+    {
+        MockTransport transport;
+        transport.setMaxWriteSize(1U);
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        assert(plc.setTimeoutMs(10U) == slmp::Error::Ok);
+        const uint16_t value = 0x1234U;
+        assert(plc.beginWriteWords(device, &value, 1U, 0U) == slmp::Error::Ok);
+        plc.update(100U);
+        assert(plc.isBusy());
+        assert(plc.setTimeoutMs(1000U) == slmp::Error::Busy);
+        assert(plc.timeoutMs() == 10U);
+        plc.update(109U);
+        assert(plc.isBusy());
+        plc.update(110U);
+        assert(!plc.isBusy());
+        assert(plc.lastError() == slmp::Error::OutcomeUnknown);
+        assert(plc.lastOutcomeUnknownReason() == slmp::Error::Timeout);
+    }
+
+    {
+        MockTransport transport;
+        transport.setMaxWriteSize(0U);
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        assert(plc.setTimeoutMs(10U) == slmp::Error::Ok);
+        uint16_t value = 0U;
+        assert(plc.beginReadWords(device, 1U, &value, 1U, 123U) == slmp::Error::Ok);
+        plc.update(UINT32_MAX - 5U);
+        assert(plc.setTimeoutMs(UINT32_MAX) == slmp::Error::Busy);
+        plc.update(3U);
+        assert(plc.isBusy());
+        assert(plc.setTimeoutMs(1U) == slmp::Error::Busy);
+        plc.update(4U);
+        assert(!plc.isBusy());
+        assert(plc.lastError() == slmp::Error::Timeout);
+        assert(plc.timeoutMs() == 10U);
+    }
+
+    {
+        MockTransport transport;
+        transport.setMaxReadSize(1U);
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        assert(plc.setTimeoutMs(20U) == slmp::Error::Ok);
+        transport.queueResponse(
+            makeResponse(makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0x34U, 0x12U}));
+        uint16_t value = 0U;
+        assert(plc.beginReadWords(device, 1U, &value, 1U, 0U) == slmp::Error::Ok);
+        plc.update(200U);
+        assert(plc.setTimeoutMs(1U) == slmp::Error::Busy);
+        for (size_t step = 0U; step < 64U && plc.isBusy(); ++step) {
+            assert(plc.setTimeoutMs(step % 2U == 0U ? 1U : 1000U) == slmp::Error::Busy);
+            plc.update(201U);
+        }
+        assert(!plc.isBusy());
+        assert(plc.lastError() == slmp::Error::Ok);
+        assert(value == 0x1234U);
+        assert(plc.timeoutMs() == 20U);
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx[256] = {};
+        uint8_t rx[256] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        assert(plc.setTimeoutMs(20U) == slmp::Error::Ok);
+        std::vector<uint8_t> foreign =
+            makeResponse(makeGenericRequestWithSerial(1U, 0x0401U, 0x0002U), 0x0000U, {0x11U, 0x11U});
+        transport.queueResponse(foreign);
+        transport.queueResponse(
+            makeResponse(makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0x78U, 0x56U}));
+        uint16_t value = 0U;
+        assert(plc.beginReadWords(device, 1U, &value, 1U, 0U) == slmp::Error::Ok);
+        for (size_t step = 0U; step < 16U && plc.isBusy(); ++step) {
+            plc.update(300U);
+            if (plc.isBusy()) {
+                assert(plc.setTimeoutMs(step % 2U == 0U ? 1U : 1000U) == slmp::Error::Busy);
+            }
+        }
+        assert(!plc.isBusy());
+        assert(plc.lastError() == slmp::Error::Ok);
+        assert(value == 0x5678U);
+        assert(plc.timeoutMs() == 20U);
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        assert(plc.setTimeoutMs(20U) == slmp::Error::Ok);
+        slmp::Error valid_attempt = slmp::Error::Ok;
+        slmp::Error zero_attempt = slmp::Error::Ok;
+        uint32_t observed_timeout = 0U;
+        transport.setWriteHook([&]() {
+            valid_attempt = plc.setTimeoutMs(1U);
+            zero_attempt = plc.setTimeoutMs(0U);
+            observed_timeout = plc.timeoutMs();
+        });
+        transport.queueResponse(
+            makeResponse(makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0xBCU, 0x9AU}));
+        uint16_t value = 0U;
+        assert(plc.readWords(device, 1U, &value, 1U) == slmp::Error::Ok);
+        assert(valid_attempt == slmp::Error::Busy);
+        assert(zero_attempt == slmp::Error::Busy);
+        assert(observed_timeout == 20U);
+        assert(plc.timeoutMs() == 20U);
+        assert(value == 0x9ABCU);
+    }
 }
 
 void testForeignResponseThenMalformedResponseInvalidatesSession() {
@@ -6417,6 +6702,7 @@ int main() {
     testLongTimerWidePointArithmeticContract();
     testHgQualifiedDeviceNeverChangesUserSelectedRequestTarget();
     testPlcErrorAndStrings();
+    testStructuredPlcErrorInformationMustMatchActiveRequest();
     testPasswordAndWriteBlock();
     testRemoteControl();
     testSelfTestAndClearError();
@@ -6431,6 +6717,7 @@ int main() {
     testProtocolFailures();
     testResponseIdentityAndAbsoluteDeadline();
     testTimeoutCloseAndOutcomeUnknownClassification();
+    testTimeoutConfigurationIsIdleOnlyAndActiveDeadlineIsImmutable();
     testForeignResponseThenMalformedResponseInvalidatesSession();
     testPayloadValidationFailures();
     testAsyncRemoteControl();
