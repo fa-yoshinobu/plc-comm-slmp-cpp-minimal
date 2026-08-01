@@ -5952,6 +5952,438 @@ void testManualCompatibilityAddressWidthContract() {
     }
 }
 
+void testHighLevelBitInWordPreflightsBothRequests() {
+    const slmp::TargetAddress target{
+        0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
+
+    // The read request fits this buffer, but the following word write does not.
+    // Complete RMW admission must reject before emitting the otherwise-valid read.
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[27] = {};
+        uint8_t rx_buffer[64] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(
+            makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0x00U, 0x00U}));
+
+        assert(slmp::highlevel::writeBitInWord(plc, "D100", 0, true) ==
+               slmp::Error::BufferTooSmall);
+        assert(transport.writeHistory().empty());
+        assert(plc.trafficStats().request_count == 0U);
+        assert(plc.lastRequestFrameLength() == 0U);
+    }
+
+    // A start outside the selected 24-bit namespace must also remain zero-send.
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[64] = {};
+        uint8_t rx_buffer[64] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::QnUQj71E71100, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+
+        assert(slmp::highlevel::writeBitInWord(plc, "D16777216", 0, true) ==
+               slmp::Error::InvalidArgument);
+        assert(transport.writeHistory().empty());
+        assert(plc.trafficStats().request_count == 0U);
+        assert(plc.lastRequestFrameLength() == 0U);
+    }
+
+    // A valid request retains the explicit read-then-write two-request contract.
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[64] = {};
+        uint8_t rx_buffer[64] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(
+            makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0x00U, 0x00U}));
+        transport.queueResponse(makeResponse(
+            makeGenericRequestWithSerial(1U, 0x1401U, 0x0002U), 0x0000U, {}));
+
+        assert(slmp::highlevel::writeBitInWord(plc, "D100", 3, true) ==
+               slmp::Error::Ok);
+        assert(transport.writeHistory().size() == 2U);
+        assert(plc.trafficStats().request_count == 2U);
+    }
+}
+
+void testDirectWireSpanContract() {
+    const slmp::TargetAddress target{
+        0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
+
+    const slmp::CompatibilityMode modes[] = {
+        slmp::CompatibilityMode::Legacy,
+        slmp::CompatibilityMode::iQR,
+    };
+    for (slmp::CompatibilityMode mode : modes) {
+        MockTransport transport;
+        uint8_t tx_buffer[512] = {};
+        uint8_t rx_buffer[512] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        assert(plc.setManualProfile(
+                   slmp::PlcProfile::IqR, slmp::FrameType::Frame4E, mode) ==
+               slmp::Error::Ok);
+
+        const uint32_t maximum =
+            mode == slmp::CompatibilityMode::Legacy ? 0x00FFFFFFUL : 0xFFFFFFFFUL;
+        const slmp::DeviceAddress max_word{
+            slmp::PlcProfile::IqR, slmp::DeviceCode::D, maximum};
+        const slmp::DeviceAddress max_bit{
+            slmp::PlcProfile::IqR, slmp::DeviceCode::M, maximum};
+        const slmp::DeviceAddress last_packed_word{
+            slmp::PlcProfile::IqR, slmp::DeviceCode::M, maximum - 15U};
+        const slmp::DeviceAddress last_packed_dword{
+            slmp::PlcProfile::IqR, slmp::DeviceCode::M, maximum - 31U};
+        const slmp::DeviceAddress last_dword{
+            slmp::PlcProfile::IqR, slmp::DeviceCode::D, maximum - 1U};
+        const slmp::DeviceAddress max_long_timer{
+            slmp::PlcProfile::IqR, slmp::DeviceCode::LTN, maximum};
+        const slmp::DeviceAddress max_native_dword{
+            slmp::PlcProfile::IqR, slmp::DeviceCode::LZ, maximum};
+        uint16_t words[8] = {};
+        bool bits[2] = {false, false};
+        uint32_t dwords[2] = {0U, 0U};
+        float floats[2] = {0.0F, 0.0F};
+        const slmp::DeviceBlockRead word_read_block[] = {{max_word, 2U}};
+        const slmp::DeviceBlockRead bit_read_block[] = {{max_bit, 1U}};
+        const slmp::DeviceBlockWrite word_write_block[] = {{max_word, words, 2U}};
+        const slmp::DeviceBlockWrite bit_write_block[] = {{max_bit, words, 1U}};
+        const slmp::ExtDeviceSpec max_module =
+            slmp::ExtDeviceSpec::moduleBuf(1U, false, maximum);
+
+        assert(plc.beginReadWords(max_word, 2U, words, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadWords(max_word, 2U, words, 0U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteWords(max_word, words, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadBits(max_bit, 2U, bits, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteBits(max_bit, bits, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadWords(max_bit, 1U, words, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteWords(max_bit, words, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadDWords(
+                   {slmp::PlcProfile::IqR, slmp::DeviceCode::M, maximum - 30U},
+                   1U, dwords, 1U, 1000U) == slmp::Error::InvalidArgument);
+        assert(plc.beginWriteDWords(
+                   {slmp::PlcProfile::IqR, slmp::DeviceCode::M, maximum - 30U},
+                   dwords, 1U, 1000U) == slmp::Error::InvalidArgument);
+        assert(plc.beginReadWords(max_long_timer, 8U, words, 8U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadDWords(last_dword, 2U, dwords, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteDWords(last_dword, dwords, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadDWords(max_word, 1U, dwords, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteDWords(max_word, dwords, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadFloat32s(max_word, 1U, floats, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteFloat32s(max_word, floats, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadRandom(
+                   nullptr, 0U, nullptr, 0U,
+                   &max_word, 1U, dwords, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteRandomWords(
+                   nullptr, nullptr, 0U,
+                   &max_word, dwords, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginRegisterMonitorDevices(
+                   nullptr, 0U, &max_word, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadBlock(
+                   word_read_block, 1U, nullptr, 0U,
+                   words, 2U, nullptr, 0U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadBlock(
+                   nullptr, 0U, bit_read_block, 1U,
+                   nullptr, 0U, words, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteBlock(
+                   word_write_block, 1U, nullptr, 0U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteBlock(
+                   nullptr, 0U, bit_write_block, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadWordsModuleBuf(
+                   1U, false, maximum, 2U, words, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteWordsModuleBuf(
+                   1U, false, maximum, words, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginReadRandomExt(
+                   nullptr, 0U, nullptr, 0U,
+                   &max_module, 1U, dwords, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteRandomWordsExt(
+                   nullptr, nullptr, 0U,
+                   &max_module, dwords, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginRegisterMonitorDevicesExt(
+                   nullptr, 0U, &max_module, 1U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.trafficStats().request_count == 0U);
+        assert(plc.trafficStats().tx_bytes == 0U);
+        assert(plc.lastRequestFrameLength() == 0U);
+        assert(!plc.isBusy());
+        assert(transport.writeHistory().empty());
+
+        assert(plc.beginReadWords(max_word, 1U, words, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginWriteWords(max_word, words, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginReadBits(max_bit, 1U, bits, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginWriteBits(max_bit, bits, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginReadWords(last_packed_word, 1U, words, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginWriteWords(last_packed_word, words, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginReadDWords(last_packed_dword, 1U, dwords, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginWriteDWords(last_packed_dword, dwords, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginReadWords(max_long_timer, 4U, words, 4U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginReadDWords(last_dword, 1U, dwords, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginWriteDWords(last_dword, dwords, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginReadFloat32s(last_dword, 1U, floats, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginWriteFloat32s(last_dword, floats, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginReadRandom(
+                   nullptr, 0U, nullptr, 0U,
+                   &max_native_dword, 1U, dwords, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginWriteRandomWords(
+                   nullptr, nullptr, 0U,
+                   &max_native_dword, dwords, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        assert(plc.beginRegisterMonitorDevices(
+                   nullptr, 0U, &max_native_dword, 1U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+
+        const slmp::DeviceAddress packed_word_overlap[] = {
+            {slmp::PlcProfile::IqR, slmp::DeviceCode::M, 0U},
+            {slmp::PlcProfile::IqR, slmp::DeviceCode::M, 15U},
+        };
+        const slmp::DeviceAddress packed_dword_overlap[] = {
+            {slmp::PlcProfile::IqR, slmp::DeviceCode::M, 0U},
+            {slmp::PlcProfile::IqR, slmp::DeviceCode::M, 31U},
+        };
+        const slmp::DeviceAddress native_dword_adjacent[] = {
+            {slmp::PlcProfile::IqR, slmp::DeviceCode::LZ, 0U},
+            {slmp::PlcProfile::IqR, slmp::DeviceCode::LZ, 1U},
+        };
+        const uint16_t overlap_word_values[] = {1U, 2U};
+        const uint32_t overlap_dword_values[] = {1U, 2U};
+        assert(plc.beginWriteRandomWords(
+                   packed_word_overlap, overlap_word_values, 2U,
+                   nullptr, nullptr, 0U, 1000U) == slmp::Error::InvalidArgument);
+        assert(plc.beginWriteRandomWords(
+                   nullptr, nullptr, 0U,
+                   packed_dword_overlap, overlap_dword_values, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteRandomWords(
+                   nullptr, nullptr, 0U,
+                   native_dword_adjacent, overlap_dword_values, 2U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+
+        const uint16_t packed_block_values[] = {1U};
+        const slmp::DeviceBlockWrite packed_block_overlap[] = {
+            {{slmp::PlcProfile::IqR, slmp::DeviceCode::M, 0U}, packed_block_values, 1U},
+            {{slmp::PlcProfile::IqR, slmp::DeviceCode::M, 15U}, packed_block_values, 1U},
+        };
+        const slmp::DeviceBlockWrite packed_block_adjacent[] = {
+            {{slmp::PlcProfile::IqR, slmp::DeviceCode::M, 0U}, packed_block_values, 1U},
+            {{slmp::PlcProfile::IqR, slmp::DeviceCode::M, 16U}, packed_block_values, 1U},
+        };
+        assert(plc.beginWriteBlock(
+                   nullptr, 0U, packed_block_overlap, 2U, 1000U) ==
+               slmp::Error::InvalidArgument);
+        assert(plc.beginWriteBlock(
+                   nullptr, 0U, packed_block_adjacent, 2U, 1000U) ==
+               slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+
+        const slmp::ExtDeviceSpec ext_packed_overlap[] = {
+            slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::B, 0U),
+            slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::B, 15U),
+        };
+        const slmp::ExtDeviceSpec ext_packed_adjacent[] = {
+            slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::B, 0U),
+            slmp::ExtDeviceSpec::linkDirect(1U, slmp::DeviceCode::B, 16U),
+        };
+        assert(plc.beginWriteRandomWordsExt(
+                   ext_packed_overlap, overlap_word_values, 2U,
+                   nullptr, nullptr, 0U, 1000U) == slmp::Error::InvalidArgument);
+        assert(plc.beginWriteRandomWordsExt(
+                   ext_packed_adjacent, overlap_word_values, 2U,
+                   nullptr, nullptr, 0U, 1000U) == slmp::Error::Ok);
+        plc.close();
+        assert(plc.connect("mock", 1U));
+
+        if (mode == slmp::CompatibilityMode::Legacy) {
+            const size_t writes_before = transport.writeHistory().size();
+            const uint64_t requests_before = plc.trafficStats().request_count;
+            assert(plc.beginReadWordsLinkDirect(
+                       1U, slmp::DeviceCode::W, maximum, 2U,
+                       words, 2U, 1000U) == slmp::Error::InvalidArgument);
+            assert(plc.beginReadWordsLinkDirect(
+                       1U, slmp::DeviceCode::W, maximum, 2U,
+                       words, 0U, 1000U) == slmp::Error::InvalidArgument);
+            assert(plc.beginWriteWordsLinkDirect(
+                       1U, slmp::DeviceCode::W, maximum,
+                       words, 2U, 1000U) == slmp::Error::InvalidArgument);
+            assert(plc.beginReadBitsLinkDirect(
+                       1U, slmp::DeviceCode::B, maximum, 2U,
+                       bits, 2U, 1000U) == slmp::Error::InvalidArgument);
+            assert(plc.beginWriteBitsLinkDirect(
+                       1U, slmp::DeviceCode::B, maximum,
+                       bits, 2U, 1000U) == slmp::Error::InvalidArgument);
+            assert(transport.writeHistory().size() == writes_before);
+            assert(plc.trafficStats().request_count == requests_before);
+            assert(!plc.isBusy());
+        }
+    }
+}
+
+void testLongTimerWidePointArithmeticContract() {
+    MockTransport transport;
+    uint8_t tx_buffer[128] = {};
+    uint8_t rx_buffer[1935] = {};
+    slmp::LongTimerResult results[240] = {};
+    slmp::SlmpClient plc(
+        transport,
+        slmp::PlcProfile::IqR,
+        {0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U},
+        tx_buffer,
+        sizeof(tx_buffer),
+        rx_buffer,
+        sizeof(rx_buffer));
+
+    assert(plc.beginReadLongTimer(0, 240, results, 240U, 1000U) ==
+           slmp::Error::Ok);
+    assert(readLe16(plc.lastRequestFrame() + 25U) == 960U);
+    plc.close();
+    assert(plc.connect("mock", 1U));
+    assert(plc.beginReadLongRetentiveTimer(0, 240, results, 240U, 1000U) ==
+           slmp::Error::Ok);
+    assert(readLe16(plc.lastRequestFrame() + 25U) == 960U);
+    plc.close();
+    assert(plc.connect("mock", 1U));
+
+    assert(plc.setManualProfile(
+               slmp::PlcProfile::IqR, slmp::FrameType::Frame4E,
+               slmp::CompatibilityMode::Legacy) == slmp::Error::Ok);
+    assert(plc.beginReadLongTimer(
+               0x00FFFFFF, 2, results, 2U, 1000U) ==
+           slmp::Error::InvalidArgument);
+    assert(plc.beginReadLongRetentiveTimer(
+               0x00FFFFFF, 2, results, 2U, 1000U) ==
+           slmp::Error::InvalidArgument);
+    assert(plc.beginReadLongTimer(
+               0x00FFFFFF, 1, results, 1U, 1000U) == slmp::Error::Ok);
+    plc.close();
+    assert(plc.connect("mock", 1U));
+    assert(plc.beginReadLongRetentiveTimer(
+               0x00FFFFFF, 1, results, 1U, 1000U) == slmp::Error::Ok);
+    plc.close();
+    assert(plc.connect("mock", 1U));
+
+    MockTransport short_rx_transport;
+    uint8_t short_tx_buffer[128] = {};
+    uint8_t short_rx_buffer[1934] = {};
+    slmp::SlmpClient short_rx_plc(
+        short_rx_transport,
+        slmp::PlcProfile::IqR,
+        {0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U},
+        short_tx_buffer,
+        sizeof(short_tx_buffer),
+        short_rx_buffer,
+        sizeof(short_rx_buffer));
+    assert(short_rx_plc.beginReadLongTimer(
+               0, 240, results, 240U, 1000U) == slmp::Error::BufferTooSmall);
+    assert(short_rx_plc.beginReadLongRetentiveTimer(
+               0, 240, results, 240U, 1000U) == slmp::Error::BufferTooSmall);
+    assert(!short_rx_plc.isBusy());
+    assert(short_rx_plc.trafficStats().request_count == 0U);
+    assert(short_rx_transport.writeHistory().empty());
+
+    const size_t writes_before = transport.writeHistory().size();
+    const slmp::TrafficStats stats_before = plc.trafficStats();
+    assert(plc.beginReadLongTimer(0, 241, results, 240U, 1000U) ==
+           slmp::Error::InvalidArgument);
+    assert(plc.beginReadLongRetentiveTimer(0, 241, results, 240U, 1000U) ==
+           slmp::Error::InvalidArgument);
+    assert(plc.beginReadLongTimer(0, 16385, results, 240U, 1000U) ==
+           slmp::Error::InvalidArgument);
+    assert(plc.beginReadLongRetentiveTimer(0, 16385, results, 240U, 1000U) ==
+           slmp::Error::InvalidArgument);
+    bool states[240] = {};
+    assert(plc.readLtcStates(0, 241, states, 240U) ==
+           slmp::Error::InvalidArgument);
+    assert(plc.readLtsStates(0, 16385, states, 240U) ==
+           slmp::Error::InvalidArgument);
+    assert(plc.readLstcStates(0, 241, states, 240U) ==
+           slmp::Error::InvalidArgument);
+    assert(plc.readLstsStates(0, 16385, states, 240U) ==
+           slmp::Error::InvalidArgument);
+    assert(transport.writeHistory().size() == writes_before);
+    assert(plc.trafficStats().request_count == stats_before.request_count);
+    assert(plc.trafficStats().tx_bytes == stats_before.tx_bytes);
+    assert(!plc.isBusy());
+}
+
 }  // namespace
 
 int main() {
@@ -5979,6 +6411,8 @@ int main() {
     testLongTimerStateProjectionDoesNotOverwriteResponse();
     testCanonicalDeviceUnitContract();
     testManualCompatibilityAddressWidthContract();
+    testDirectWireSpanContract();
+    testLongTimerWidePointArithmeticContract();
     testHgQualifiedDeviceNeverChangesUserSelectedRequestTarget();
     testPlcErrorAndStrings();
     testPasswordAndWriteBlock();
@@ -6009,6 +6443,7 @@ int main() {
     testCapabilityProfileFixtureSnapshot();
     testUnspecifiedProfileDoesNotSend();
     testHighLevelNamedWriteUsesOneRequestOrRejects();
+    testHighLevelBitInWordPreflightsBothRequests();
     testCapabilityProfileGuards();
     testCpuOperationState();
     testClaudeReviewRegressions();

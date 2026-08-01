@@ -525,7 +525,9 @@ Error writeTyped(SlmpClient& client, const char* device, const char* dtype, cons
  * address uses `.bit`, the helper instead performs the same two-request
  * read-modify-write as `writeBitInWord`: first one word read, then one word
  * write. That operation is not atomic with PLC logic or other controllers and
- * neither request is retried automatically.
+ * neither request is retried automatically. Both requests are fully admitted
+ * before the initial read, so a locally invalid write target or insufficient
+ * request capacity cannot cause a read-only partial operation.
  *
  * @param client Connected low-level client instance.
  * @param address High-level address string.
@@ -545,7 +547,9 @@ Error writeTyped(SlmpClient& client, const char* address, const Value& value);
  * The helper first reads the source word, updates one bit in memory, and then
  * writes the modified word back to the PLC. This explicit two-request helper
  * is not atomic with PLC logic or other controllers and does not retry either
- * request automatically.
+ * request automatically. Both requests are fully admitted before the initial
+ * read, so a locally invalid write target or insufficient request capacity
+ * cannot cause a read-only partial operation.
  *
  * @param client Connected low-level client instance.
  * @param device Base word device string such as `D50`.

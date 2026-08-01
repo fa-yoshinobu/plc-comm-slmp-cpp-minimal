@@ -533,7 +533,7 @@ Error slmp::highlevel::writeTyped(SlmpClient &client, const char *address, const
 
 Write one logical value using one address string such as D100:U, D200:F, or D50.3.
 
-This overload supports both direct bit devices and word-bit expressions. Ordinary typed addresses emit exactly one device-write request. When the address uses .bit, the helper instead performs the same two-request read-modify-write as writeBitInWord: first one word read, then one word write. That operation is not atomic with PLC logic or other controllers and neither request is retried automatically.
+This overload supports both direct bit devices and word-bit expressions. Ordinary typed addresses emit exactly one device-write request. When the address uses .bit, the helper instead performs the same two-request read-modify-write as writeBitInWord: first one word read, then one word write. That operation is not atomic with PLC logic or other controllers and neither request is retried automatically. Both requests are fully admitted before the initial read, so a locally invalid write target or insufficient request capacity cannot cause a read-only partial operation.
 
 client Connected low-level client instance. address High-level address string. value Logical value to encode and write. Error::Ok on success. The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified.
 
@@ -555,7 +555,7 @@ Update one bit inside a word device using read-modify-write.
 
 Example: D50.3.
 
-The helper first reads the source word, updates one bit in memory, and then writes the modified word back to the PLC. This explicit two-request helper is not atomic with PLC logic or other controllers and does not retry either request automatically.
+The helper first reads the source word, updates one bit in memory, and then writes the modified word back to the PLC. This explicit two-request helper is not atomic with PLC logic or other controllers and does not retry either request automatically. Both requests are fully admitted before the initial read, so a locally invalid write target or insufficient request capacity cannot cause a read-only partial operation.
 
 client Connected low-level client instance. device Base word device string such as D50. bit_index Bit index within the word, 0..15. value Bit state to write. Error::Ok on success. The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified.
 
@@ -1407,6 +1407,8 @@ Main SLMP client implementation.
 This class is the core low-level client. It is designed to be: - Memory Efficient: No dynamic allocation. User provides buffers. - Flexible: Supports synchronous (blocking) and asynchronous (non-blocking) calls. - Robust: Validates buffer capacities and protocol state.
 
 Use this class directly when you want deterministic firmware behavior. If you prefer string device addresses such as D100 or D200:F, see the optional helper facade in slmp_high_level.h.
+
+Each low-level operation emits at most one SLMP request and never splits or retries automatically. The client preflights its complete request frame, maximum response frame, and caller output capacity before encoding or transport activity. A device range must also fit the selected wire-format namespace: Legacy/Q-L specifications end at 0xFFFFFF, while iQ-R specifications end at 0xFFFFFFFF. Link-direct device specifications are always Q/L layout and therefore always end at 0xFFFFFF. An ordinary word-device DWord or float32 consumes two device numbers. Word-unit access to a bit device consumes sixteen bit numbers per wire word, its DWord form consumes thirty-two, and one packed bit-block point also consumes sixteen. Native long/DWord families retain their protocol-defined logical-device widths. These wire checks do not impose a PLC model's usable device-range catalog. Only one operation may be active per instance; same-instance cross-thread invocation is unsupported. Synchronous methods call ITransport::cooperativeWait only after an update cycle makes no progress; asynchronous begin/update operation never calls that hook.
 
 #### Enums
 

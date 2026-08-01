@@ -917,9 +917,51 @@ inline bool isLongCurrentOrDwordOnlyDevice(DeviceCode code) {
     return isLongCurrentValueDevice(code) || isDwordOnlyDirectWordDevice(code);
 }
 
-inline bool isDirectDeviceWireRepresentable(const DeviceAddress& device, CompatibilityMode mode) {
-    return mode != CompatibilityMode::Legacy ||
-           device.number() <= 0xFFFFFFUL;
+inline uint64_t directWordAccessDeviceSpan(
+    DeviceCode code,
+    uint64_t wire_word_points
+) {
+    if (isBitDeviceCode(code)) return wire_word_points * 16U;
+    if (isLongTimerCurrentBlockDevice(code) && (wire_word_points % 4U) == 0U) {
+        return wire_word_points / 4U;
+    }
+    return wire_word_points;
+}
+
+inline uint64_t directDWordAccessDeviceSpan(
+    DeviceCode code,
+    uint64_t dword_points
+) {
+    if (isBitDeviceCode(code)) return dword_points * 32U;
+    if (isLongCurrentValueDevice(code) || isDwordOnlyDirectWordDevice(code)) {
+        return dword_points;
+    }
+    return dword_points * 2U;
+}
+
+inline Error validateDeviceNumberWireSpan(
+    uint32_t start_device_number,
+    uint64_t consumed_device_points,
+    CompatibilityMode mode
+) {
+    if (consumed_device_points == 0U) return Error::InvalidArgument;
+    const uint64_t maximum_device_number =
+        mode == CompatibilityMode::Legacy ? 0xFFFFFFULL : 0xFFFFFFFFULL;
+    const uint64_t start = static_cast<uint64_t>(start_device_number);
+    if (start > maximum_device_number ||
+        consumed_device_points - 1U > maximum_device_number - start) {
+        return Error::InvalidArgument;
+    }
+    return Error::Ok;
+}
+
+inline Error validateDirectDeviceWireSpan(
+    const DeviceAddress& device,
+    uint64_t consumed_device_points,
+    CompatibilityMode mode
+) {
+    return validateDeviceNumberWireSpan(
+        device.number(), consumed_device_points, mode);
 }
 
 inline bool isLongTimerDeviceSupportedForProfile(PlcProfile profile) {
@@ -950,7 +992,6 @@ inline Error validateDirectWordReadDevice(
     const DeviceAddress& device, uint16_t points, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
@@ -960,70 +1001,78 @@ inline Error validateDirectWordReadDevice(
     if (isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
-    return Error::Ok;
+    return validateDirectDeviceWireSpan(
+        device, directWordAccessDeviceSpan(device.code(), points), mode);
 }
 
 inline Error validateDirectBitReadDevice(
-    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
+    const DeviceAddress& device, size_t points, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (!isBitDeviceCode(device.code()) || isUnsupportedDirectDevice(device.code()) ||
         isLongTimerStateReadOnlyDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
-    return Error::Ok;
+    return validateDirectDeviceWireSpan(
+        device, static_cast<uint64_t>(points), mode);
 }
 
 inline Error validateDirectBitWriteDevice(
-    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
+    const DeviceAddress& device, size_t points, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (!isBitDeviceCode(device.code()) || isUnsupportedDirectDevice(device.code()) ||
         isReadOnlyDevice(device.code(), profile) || isLongFamilyStateWriteDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
-    return Error::Ok;
+    return validateDirectDeviceWireSpan(
+        device, static_cast<uint64_t>(points), mode);
 }
 
 inline Error validateDirectDWordReadDevice(
-    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
+    const DeviceAddress& device, size_t points, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
-    return Error::Ok;
+    return validateDirectDeviceWireSpan(
+        device, directDWordAccessDeviceSpan(device.code(), points), mode);
 }
 
 inline Error validateDirectWordWriteDevice(
-    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
+    const DeviceAddress& device, size_t points, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) ||
         isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
-    return Error::Ok;
+    return validateDirectDeviceWireSpan(
+        device, directWordAccessDeviceSpan(device.code(), points), mode);
 }
 
 inline Error validateDirectDWordWriteDevice(
-    const DeviceAddress& device, PlcProfile profile, CompatibilityMode mode) {
+    const DeviceAddress& device, size_t points, PlcProfile profile, CompatibilityMode mode) {
     const Error identity_error = validateDeviceIdentity(device, profile);
     if (identity_error != Error::Ok) return identity_error;
-    if (!isDirectDeviceWireRepresentable(device, mode)) return Error::InvalidArgument;
     if (isUnsupportedDirectDevice(device.code()) || isReadOnlyDevice(device.code(), profile) ||
         isLongTimerCurrentBlockDevice(device.code()) || isDwordOnlyDirectWordDevice(device.code())) {
         return Error::UnsupportedDevice;
     }
-    return Error::Ok;
+    return validateDirectDeviceWireSpan(
+        device, directDWordAccessDeviceSpan(device.code(), points), mode);
 }
 
+enum class DeviceListAccessWidth : uint8_t { Bit, Word, DWord };
+
 inline Error validateDirectDeviceList(
-    const DeviceAddress* devices, size_t count, PlcProfile profile, CompatibilityMode mode) {
+    const DeviceAddress* devices,
+    size_t count,
+    PlcProfile profile,
+    CompatibilityMode mode,
+    DeviceListAccessWidth access_width = DeviceListAccessWidth::Word
+) {
     if (count == 0) {
         return Error::Ok;
     }
@@ -1033,9 +1082,15 @@ inline Error validateDirectDeviceList(
     for (size_t i = 0; i < count; ++i) {
         const Error identity_error = validateDeviceIdentity(devices[i], profile);
         if (identity_error != Error::Ok) return identity_error;
-        if (!isDirectDeviceWireRepresentable(devices[i], mode)) {
-            return Error::InvalidArgument;
-        }
+        const uint64_t consumed_device_points =
+            access_width == DeviceListAccessWidth::Bit
+                ? 1U
+                : (access_width == DeviceListAccessWidth::DWord
+                    ? directDWordAccessDeviceSpan(devices[i].code(), 1U)
+                    : directWordAccessDeviceSpan(devices[i].code(), 1U));
+        const Error span_error = validateDirectDeviceWireSpan(
+            devices[i], consumed_device_points, mode);
+        if (span_error != Error::Ok) return span_error;
         if (isUnsupportedDirectDevice(devices[i].code())) {
             return Error::UnsupportedDevice;
         }
@@ -1054,12 +1109,21 @@ inline Error validateLongTimerReadRange(
     if (compatibility_mode == CompatibilityMode::Legacy && static_cast<uint32_t>(head_no) > 0xFFFFFFUL) {
         return Error::InvalidArgument;
     }
-    const size_t word_points = static_cast<size_t>(points) * 4U;
+    const size_t word_limit = profileLimitOr(
+        profile, ProfileLimitKey::DirectWordRead, kDirectWordPointLimit);
+    const uint64_t point_count = static_cast<uint64_t>(points);
+    if (point_count > static_cast<uint64_t>(word_limit) / 4U) {
+        return Error::InvalidArgument;
+    }
+    const Error span_error = validateDeviceNumberWireSpan(
+        static_cast<uint32_t>(head_no), point_count, compatibility_mode);
+    if (span_error != Error::Ok) return span_error;
+    const size_t word_points = static_cast<size_t>(point_count * 4U);
     return validateDirectWordAccessPoints(word_points, profile, false);
 }
 
-inline bool addressRangesOverlap(const DeviceAddress& left, uint32_t left_points,
-                                 const DeviceAddress& right, uint32_t right_points) {
+inline bool addressRangesOverlap(const DeviceAddress& left, uint64_t left_points,
+                                 const DeviceAddress& right, uint64_t right_points) {
     if (left.profile() != right.profile() || left.code() != right.code() || left_points == 0U || right_points == 0U) {
         return false;
     }
@@ -1071,16 +1135,35 @@ inline bool addressRangesOverlap(const DeviceAddress& left, uint32_t left_points
 inline Error validateNoRandomWriteOverlap(const DeviceAddress* word_devices, size_t word_count,
                                           const DeviceAddress* dword_devices, size_t dword_count) {
     for (size_t i = 0; i < word_count; ++i) {
+        const uint64_t left_points = directWordAccessDeviceSpan(
+            word_devices[i].code(), 1U);
         for (size_t j = i + 1U; j < word_count; ++j) {
-            if (addressRangesOverlap(word_devices[i], 1U, word_devices[j], 1U)) return Error::InvalidArgument;
+            const uint64_t right_points = directWordAccessDeviceSpan(
+                word_devices[j].code(), 1U);
+            if (addressRangesOverlap(
+                    word_devices[i], left_points, word_devices[j], right_points)) {
+                return Error::InvalidArgument;
+            }
         }
         for (size_t j = 0; j < dword_count; ++j) {
-            if (addressRangesOverlap(word_devices[i], 1U, dword_devices[j], 2U)) return Error::InvalidArgument;
+            const uint64_t right_points = directDWordAccessDeviceSpan(
+                dword_devices[j].code(), 1U);
+            if (addressRangesOverlap(
+                    word_devices[i], left_points, dword_devices[j], right_points)) {
+                return Error::InvalidArgument;
+            }
         }
     }
     for (size_t i = 0; i < dword_count; ++i) {
+        const uint64_t left_points = directDWordAccessDeviceSpan(
+            dword_devices[i].code(), 1U);
         for (size_t j = i + 1U; j < dword_count; ++j) {
-            if (addressRangesOverlap(dword_devices[i], 2U, dword_devices[j], 2U)) return Error::InvalidArgument;
+            const uint64_t right_points = directDWordAccessDeviceSpan(
+                dword_devices[j].code(), 1U);
+            if (addressRangesOverlap(
+                    dword_devices[i], left_points, dword_devices[j], right_points)) {
+                return Error::InvalidArgument;
+            }
         }
     }
     return Error::Ok;
@@ -1098,19 +1181,32 @@ inline Error validateNoBitWriteDuplicates(const DeviceAddress* devices, size_t c
 inline Error validateNoBlockWriteOverlap(const DeviceBlockWrite* word_blocks, size_t word_count,
                                          const DeviceBlockWrite* bit_blocks, size_t bit_count) {
     for (size_t i = 0; i < word_count; ++i) {
+        const uint64_t left_points = directWordAccessDeviceSpan(
+            word_blocks[i].device.code(), word_blocks[i].points);
         for (size_t j = i + 1U; j < word_count; ++j) {
-            if (addressRangesOverlap(word_blocks[i].device, word_blocks[i].points,
-                                     word_blocks[j].device, word_blocks[j].points)) return Error::InvalidArgument;
+            const uint64_t right_points = directWordAccessDeviceSpan(
+                word_blocks[j].device.code(), word_blocks[j].points);
+            if (addressRangesOverlap(
+                    word_blocks[i].device, left_points,
+                    word_blocks[j].device, right_points)) return Error::InvalidArgument;
         }
         for (size_t j = 0; j < bit_count; ++j) {
-            if (addressRangesOverlap(word_blocks[i].device, word_blocks[i].points,
-                                     bit_blocks[j].device, bit_blocks[j].points)) return Error::InvalidArgument;
+            const uint64_t right_points =
+                static_cast<uint64_t>(bit_blocks[j].points) * 16U;
+            if (addressRangesOverlap(
+                    word_blocks[i].device, left_points,
+                    bit_blocks[j].device, right_points)) return Error::InvalidArgument;
         }
     }
     for (size_t i = 0; i < bit_count; ++i) {
+        const uint64_t left_points =
+            static_cast<uint64_t>(bit_blocks[i].points) * 16U;
         for (size_t j = i + 1U; j < bit_count; ++j) {
-            if (addressRangesOverlap(bit_blocks[i].device, bit_blocks[i].points,
-                                     bit_blocks[j].device, bit_blocks[j].points)) return Error::InvalidArgument;
+            const uint64_t right_points =
+                static_cast<uint64_t>(bit_blocks[j].points) * 16U;
+            if (addressRangesOverlap(
+                    bit_blocks[i].device, left_points,
+                    bit_blocks[j].device, right_points)) return Error::InvalidArgument;
         }
     }
     return Error::Ok;
@@ -1135,6 +1231,23 @@ inline Error validateExtDeviceSpec(const ExtDeviceSpec& spec, CompatibilityMode 
         return Error::InvalidArgument;
     }
     return Error::Ok;
+}
+
+inline Error validateExtDeviceWireSpan(
+    const ExtDeviceSpec& spec,
+    bool dword_access,
+    CompatibilityMode mode
+) {
+    if (spec.kind == ExtDeviceSpec::Kind::LinkDirect) {
+        const uint64_t consumed_device_points = dword_access
+            ? directDWordAccessDeviceSpan(spec.link.code, 1U)
+            : directWordAccessDeviceSpan(spec.link.code, 1U);
+        return validateDeviceNumberWireSpan(
+            spec.link.dev_no, consumed_device_points, CompatibilityMode::Legacy);
+    }
+    const uint64_t consumed_device_points = dword_access ? 2U : 1U;
+    return validateDeviceNumberWireSpan(
+        spec.mod.dev_no, consumed_device_points, mode);
 }
 
 inline Error selectExtendedQlLayout(
@@ -1186,6 +1299,8 @@ inline Error validateExtRandomReadDevices(
         if (spec_error != Error::Ok) {
             return spec_error;
         }
+        spec_error = validateExtDeviceWireSpan(word_devices[i], false, mode);
+        if (spec_error != Error::Ok) return spec_error;
         if (word_devices[i].kind != ExtDeviceSpec::Kind::LinkDirect) {
             continue;
         }
@@ -1204,6 +1319,8 @@ inline Error validateExtRandomReadDevices(
         if (spec_error != Error::Ok) {
             return spec_error;
         }
+        spec_error = validateExtDeviceWireSpan(dword_devices[i], true, mode);
+        if (spec_error != Error::Ok) return spec_error;
         if (dword_devices[i].kind != ExtDeviceSpec::Kind::LinkDirect) {
             continue;
         }
@@ -1231,6 +1348,8 @@ inline Error validateExtRandomWriteWordDevices(
         if (spec_error != Error::Ok) {
             return spec_error;
         }
+        spec_error = validateExtDeviceWireSpan(word_devices[i], false, mode);
+        if (spec_error != Error::Ok) return spec_error;
         if (word_devices[i].kind == ExtDeviceSpec::Kind::LinkDirect &&
             (!isLinkDirectDeviceCode(word_devices[i].link.code) ||
              isReadOnlyDevice(word_devices[i].link.code, profile) ||
@@ -1254,6 +1373,11 @@ inline Error validateExtRandomBitWriteDevices(
         if (spec_error != Error::Ok) {
             return spec_error;
         }
+        spec_error = bit_devices[i].kind == ExtDeviceSpec::Kind::LinkDirect
+            ? validateDeviceNumberWireSpan(
+                bit_devices[i].link.dev_no, 1U, CompatibilityMode::Legacy)
+            : validateDeviceNumberWireSpan(bit_devices[i].mod.dev_no, 1U, mode);
+        if (spec_error != Error::Ok) return spec_error;
         if (bit_devices[i].kind == ExtDeviceSpec::Kind::ModuleBuf) {
             return Error::UnsupportedDevice;
         }
@@ -1269,8 +1393,8 @@ inline Error validateExtRandomBitWriteDevices(
     return Error::Ok;
 }
 
-inline bool extAddressRangesOverlap(const ExtDeviceSpec& left, uint32_t left_points,
-                                    const ExtDeviceSpec& right, uint32_t right_points) {
+inline bool extAddressRangesOverlap(const ExtDeviceSpec& left, uint64_t left_points,
+                                    const ExtDeviceSpec& right, uint64_t right_points) {
     if (left.kind != right.kind || left_points == 0U || right_points == 0U) return false;
     uint32_t left_start = 0U;
     uint32_t right_start = 0U;
@@ -1289,19 +1413,45 @@ inline bool extAddressRangesOverlap(const ExtDeviceSpec& left, uint32_t left_poi
            static_cast<uint64_t>(right_start) <= left_end;
 }
 
+inline uint64_t extWordAccessDeviceSpan(const ExtDeviceSpec& spec) {
+    return spec.kind == ExtDeviceSpec::Kind::LinkDirect
+        ? directWordAccessDeviceSpan(spec.link.code, 1U)
+        : 1U;
+}
+
+inline uint64_t extDWordAccessDeviceSpan(const ExtDeviceSpec& spec) {
+    return spec.kind == ExtDeviceSpec::Kind::LinkDirect
+        ? directDWordAccessDeviceSpan(spec.link.code, 1U)
+        : 2U;
+}
+
 inline Error validateNoExtRandomWriteOverlap(const ExtDeviceSpec* word_devices, size_t word_count,
                                              const ExtDeviceSpec* dword_devices, size_t dword_count) {
     for (size_t i = 0; i < word_count; ++i) {
+        const uint64_t left_points = extWordAccessDeviceSpan(word_devices[i]);
         for (size_t j = i + 1U; j < word_count; ++j) {
-            if (extAddressRangesOverlap(word_devices[i], 1U, word_devices[j], 1U)) return Error::InvalidArgument;
+            if (extAddressRangesOverlap(
+                    word_devices[i], left_points,
+                    word_devices[j], extWordAccessDeviceSpan(word_devices[j]))) {
+                return Error::InvalidArgument;
+            }
         }
         for (size_t j = 0; j < dword_count; ++j) {
-            if (extAddressRangesOverlap(word_devices[i], 1U, dword_devices[j], 2U)) return Error::InvalidArgument;
+            if (extAddressRangesOverlap(
+                    word_devices[i], left_points,
+                    dword_devices[j], extDWordAccessDeviceSpan(dword_devices[j]))) {
+                return Error::InvalidArgument;
+            }
         }
     }
     for (size_t i = 0; i < dword_count; ++i) {
+        const uint64_t left_points = extDWordAccessDeviceSpan(dword_devices[i]);
         for (size_t j = i + 1U; j < dword_count; ++j) {
-            if (extAddressRangesOverlap(dword_devices[i], 2U, dword_devices[j], 2U)) return Error::InvalidArgument;
+            if (extAddressRangesOverlap(
+                    dword_devices[i], left_points,
+                    dword_devices[j], extDWordAccessDeviceSpan(dword_devices[j]))) {
+                return Error::InvalidArgument;
+            }
         }
     }
     return Error::Ok;
@@ -1331,6 +1481,8 @@ inline Error validateExtMonitorDevices(
         if (spec_error != Error::Ok) {
             return spec_error;
         }
+        spec_error = validateExtDeviceWireSpan(word_devices[i], false, mode);
+        if (spec_error != Error::Ok) return spec_error;
         if (word_devices[i].kind == ExtDeviceSpec::Kind::LinkDirect &&
             isLongCounterContactDevice(word_devices[i].link.code)) {
             return Error::UnsupportedDevice;
@@ -1341,6 +1493,8 @@ inline Error validateExtMonitorDevices(
         if (spec_error != Error::Ok) {
             return spec_error;
         }
+        spec_error = validateExtDeviceWireSpan(dword_devices[i], true, mode);
+        if (spec_error != Error::Ok) return spec_error;
         if (dword_devices[i].kind == ExtDeviceSpec::Kind::LinkDirect &&
             isLongCounterContactDevice(dword_devices[i].link.code)) {
             return Error::UnsupportedDevice;
@@ -1362,7 +1516,6 @@ inline Error summarizeBlockReadList(
     for (size_t i = 0; i < count; ++i) {
         const Error identity_error = validateDeviceIdentity(blocks[i].device, profile);
         if (identity_error != Error::Ok) return identity_error;
-        if (!isDirectDeviceWireRepresentable(blocks[i].device, mode)) return Error::InvalidArgument;
         if (isBitDeviceCode(blocks[i].device.code()) != expect_bit_devices) {
             return Error::UnsupportedDevice;
         }
@@ -1374,6 +1527,13 @@ inline Error summarizeBlockReadList(
             isDwordOnlyDirectWordDevice(blocks[i].device.code()) ||
             (isLongTimerCurrentBlockDevice(blocks[i].device.code()) && ((blocks[i].points % 4U) != 0U))) {
             return Error::UnsupportedDevice;
+        }
+        const uint64_t consumed_device_points = expect_bit_devices
+            ? static_cast<uint64_t>(blocks[i].points) * 16U
+            : directWordAccessDeviceSpan(blocks[i].device.code(), blocks[i].points);
+        if (validateDirectDeviceWireSpan(
+                blocks[i].device, consumed_device_points, mode) != Error::Ok) {
+            return Error::InvalidArgument;
         }
         total_points += blocks[i].points;
     }
@@ -1393,7 +1553,6 @@ inline Error summarizeBlockWriteList(
     for (size_t i = 0; i < count; ++i) {
         const Error identity_error = validateDeviceIdentity(blocks[i].device, profile);
         if (identity_error != Error::Ok) return identity_error;
-        if (!isDirectDeviceWireRepresentable(blocks[i].device, mode)) return Error::InvalidArgument;
         if (isBitDeviceCode(blocks[i].device.code()) != expect_bit_devices) {
             return Error::UnsupportedDevice;
         }
@@ -1405,6 +1564,13 @@ inline Error summarizeBlockWriteList(
             isLongCounterContactDevice(blocks[i].device.code()) ||
             isLongCurrentOrDwordOnlyDevice(blocks[i].device.code())) {
             return Error::UnsupportedDevice;
+        }
+        const uint64_t consumed_device_points = expect_bit_devices
+            ? static_cast<uint64_t>(blocks[i].points) * 16U
+            : directWordAccessDeviceSpan(blocks[i].device.code(), blocks[i].points);
+        if (validateDirectDeviceWireSpan(
+                blocks[i].device, consumed_device_points, mode) != Error::Ok) {
+            return Error::InvalidArgument;
         }
         total_points += blocks[i].points;
     }
@@ -2894,6 +3060,34 @@ Error SlmpClient::beginReadWords(
         static_cast<size_t>(points) * 2U);
 }
 
+Error SlmpClient::validateWordReadWriteAdmission(const DeviceAddress& device) {
+    Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::Direct);
+    if (guard_error != Error::Ok) return guard_error;
+    if (validateDirectWordAccessPoints(1U, plc_profile_, false) != Error::Ok ||
+        validateDirectWordAccessPoints(1U, plc_profile_, true) != Error::Ok) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    Error validate_error = validateDirectWordReadDevice(
+        device, 1U, plc_profile_, compatibility_mode_);
+    if (validate_error == Error::Ok) {
+        validate_error = validateDirectWordWriteDevice(
+            device, 1U, plc_profile_, compatibility_mode_);
+    }
+    if (validate_error != Error::Ok) {
+        setError(validate_error);
+        return last_error_;
+    }
+
+    const size_t spec_size =
+        (compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U;
+    Error capacity_error = validateAsyncCapacity(spec_size + 2U, 2U);
+    if (capacity_error == Error::Ok) {
+        capacity_error = validateAsyncCapacity(spec_size + 4U, 0U);
+    }
+    return capacity_error;
+}
+
 Error SlmpClient::readWords(
     const DeviceAddress& device,
     uint16_t points,
@@ -2917,7 +3111,8 @@ Error SlmpClient::beginWriteWords(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    Error validate_error = validateDirectWordWriteDevice(device, plc_profile_, compatibility_mode_);
+    Error validate_error = validateDirectWordWriteDevice(
+        device, count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -2961,7 +3156,7 @@ Error SlmpClient::beginReadBits(
         return last_error_;
     }
     Error validate_error = validateDirectBitReadDevice(
-        device, plc_profile_, compatibility_mode_);
+        device, points, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3005,7 +3200,8 @@ Error SlmpClient::beginWriteBits(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    Error validate_error = validateDirectBitWriteDevice(device, plc_profile_, compatibility_mode_);
+    Error validate_error = validateDirectBitWriteDevice(
+        device, count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3056,7 +3252,7 @@ Error SlmpClient::beginReadDWords(
         return last_error_;
     }
     Error validate_error = validateDirectDWordReadDevice(
-        device, plc_profile_, compatibility_mode_);
+        device, points, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3108,7 +3304,8 @@ Error SlmpClient::beginWriteDWords(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    Error validate_error = validateDirectDWordWriteDevice(device, plc_profile_, compatibility_mode_);
+    Error validate_error = validateDirectDWordWriteDevice(
+        device, count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3152,7 +3349,7 @@ Error SlmpClient::beginReadFloat32s(
         return last_error_;
     }
     Error validate_error = validateDirectDWordReadDevice(
-        device, plc_profile_, compatibility_mode_);
+        device, points, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3204,7 +3401,8 @@ Error SlmpClient::beginWriteFloat32s(
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    Error validate_error = validateDirectDWordWriteDevice(device, plc_profile_, compatibility_mode_);
+    Error validate_error = validateDirectDWordWriteDevice(
+        device, count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3254,12 +3452,13 @@ Error SlmpClient::beginReadLongTimer(int head_no, int points, LongTimerResult* o
         setError(Error::BufferTooSmall);
         return last_error_;
     }
+    const uint64_t point_count = static_cast<uint64_t>(points);
     const size_t payload_length =
         ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
-    const size_t response_data_length = static_cast<size_t>(points) * 8U;
+    const size_t response_data_length = static_cast<size_t>(point_count * 8U);
     const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
     if (capacity_error != Error::Ok) return capacity_error;
-    uint16_t word_points = static_cast<uint16_t>(static_cast<size_t>(points) * 4U);
+    const uint16_t word_points = static_cast<uint16_t>(point_count * 4U);
     DeviceAddress dev{plc_profile_, DeviceCode::LTN, static_cast<uint32_t>(head_no)};
     size_t written = encodeDeviceSpec(dev, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -3296,12 +3495,13 @@ Error SlmpClient::beginReadLongRetentiveTimer(int head_no, int points, LongTimer
         setError(Error::BufferTooSmall);
         return last_error_;
     }
+    const uint64_t point_count = static_cast<uint64_t>(points);
     const size_t payload_length =
         ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
-    const size_t response_data_length = static_cast<size_t>(points) * 8U;
+    const size_t response_data_length = static_cast<size_t>(point_count * 8U);
     const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
     if (capacity_error != Error::Ok) return capacity_error;
-    uint16_t word_points = static_cast<uint16_t>(static_cast<size_t>(points) * 4U);
+    const uint16_t word_points = static_cast<uint16_t>(point_count * 4U);
     DeviceAddress dev{plc_profile_, DeviceCode::LSTN, static_cast<uint32_t>(head_no)};
     size_t written = encodeDeviceSpec(dev, compatibility_mode_, tx_buffer_, tx_capacity_);
     if (written == 0) {
@@ -3346,9 +3546,10 @@ Error SlmpClient::readLongTimerStates(
         setError(Error::BufferTooSmall);
         return last_error_;
     }
+    const uint64_t point_count = static_cast<uint64_t>(points);
     const size_t payload_length =
         ((compatibility_mode_ == CompatibilityMode::Legacy) ? 4U : 6U) + 2U;
-    const size_t response_data_length = static_cast<size_t>(points) * 8U;
+    const size_t response_data_length = static_cast<size_t>(point_count * 8U);
     const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
     if (capacity_error != Error::Ok) return capacity_error;
 
@@ -3363,7 +3564,7 @@ Error SlmpClient::readLongTimerStates(
     }
     writeLe16(
         tx_buffer_ + written,
-        static_cast<uint16_t>(static_cast<size_t>(points) * 4U));
+        static_cast<uint16_t>(point_count * 4U));
     async_ctx_.data.readLongTimerStates.out = out;
     async_ctx_.data.readLongTimerStates.points = static_cast<uint16_t>(points);
     async_ctx_.data.readLongTimerStates.contacts = contacts;
@@ -3405,7 +3606,8 @@ Error SlmpClient::beginReadWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t d
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (compatibility_mode_ == CompatibilityMode::Legacy && dev_no > 0xFFFFFFUL) {
+    if (validateDeviceNumberWireSpan(
+            dev_no, points, compatibility_mode_) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
@@ -3445,7 +3647,8 @@ Error SlmpClient::beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t 
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (compatibility_mode_ == CompatibilityMode::Legacy && dev_no > 0xFFFFFFUL) {
+    if (validateDeviceNumberWireSpan(
+            dev_no, static_cast<uint64_t>(count), compatibility_mode_) != Error::Ok) {
         setError(Error::InvalidArgument);
         return last_error_;
     }
@@ -3485,12 +3688,19 @@ Error SlmpClient::beginReadWordsLinkDirect(uint8_t j_net, DeviceCode code, uint3
         setError(Error::InvalidArgument);
         return last_error_;
     }
-    if (capacity < points) {
-        setError(Error::BufferTooSmall);
-        return last_error_;
-    }
     if (!isLinkDirectDeviceCode(code)) {
         setError(Error::UnsupportedDevice);
+        return last_error_;
+    }
+    if (validateDirectDeviceWireSpan(
+            {plc_profile_, code, dev_no},
+            directWordAccessDeviceSpan(code, points),
+            CompatibilityMode::Legacy) != Error::Ok) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (capacity < points) {
+        setError(Error::BufferTooSmall);
         return last_error_;
     }
     const Error capacity_error = validateAsyncCapacity(
@@ -3530,7 +3740,7 @@ Error SlmpClient::beginWriteWordsLinkDirect(uint8_t j_net, DeviceCode code, uint
     // Link-direct writes use the same device families as direct writes; keep
     // them from bypassing read-only and qualified-only policy checks.
     Error validate_error = validateDirectWordWriteDevice(
-        {plc_profile_, code, dev_no}, plc_profile_, CompatibilityMode::Legacy);
+        {plc_profile_, code, dev_no}, count, plc_profile_, CompatibilityMode::Legacy);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -3568,6 +3778,11 @@ Error SlmpClient::beginReadBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32
     }
     if (!isBitDeviceCode(code) || !isLinkDirectDeviceCode(code)) {
         setError(Error::UnsupportedDevice);
+        return last_error_;
+    }
+    if (validateDirectDeviceWireSpan(
+            {plc_profile_, code, dev_no}, points, CompatibilityMode::Legacy) != Error::Ok) {
+        setError(Error::InvalidArgument);
         return last_error_;
     }
     if (capacity < points) {
@@ -3610,7 +3825,7 @@ Error SlmpClient::beginWriteBitsLinkDirect(uint8_t j_net, DeviceCode code, uint3
     // Link-direct writes use the same device families as direct writes; keep
     // them from bypassing read-only and qualified-only policy checks.
     Error validate_error = validateDirectBitWriteDevice(
-        {plc_profile_, code, dev_no}, plc_profile_, CompatibilityMode::Legacy);
+        {plc_profile_, code, dev_no}, count, plc_profile_, CompatibilityMode::Legacy);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -4178,7 +4393,9 @@ Error SlmpClient::beginReadRandom(
         setError(validate_error);
         return last_error_;
     }
-    validate_error = validateDirectDeviceList(dword_devices, dword_count, plc_profile_, compatibility_mode_);
+    validate_error = validateDirectDeviceList(
+        dword_devices, dword_count, plc_profile_, compatibility_mode_,
+        DeviceListAccessWidth::DWord);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -4294,7 +4511,9 @@ Error SlmpClient::beginWriteRandomWords(
             return last_error_;
         }
     }
-    validate_error = validateDirectDeviceList(dword_devices, dword_count, plc_profile_, compatibility_mode_);
+    validate_error = validateDirectDeviceList(
+        dword_devices, dword_count, plc_profile_, compatibility_mode_,
+        DeviceListAccessWidth::DWord);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -4375,7 +4594,9 @@ Error SlmpClient::beginWriteRandomBits(
         return last_error_;
     }
 
-    Error validate_error = validateDirectDeviceList(bit_devices, bit_count, plc_profile_, compatibility_mode_);
+    Error validate_error = validateDirectDeviceList(
+        bit_devices, bit_count, plc_profile_, compatibility_mode_,
+        DeviceListAccessWidth::Bit);
     if (validate_error != Error::Ok) {
         setError(validate_error);
         return last_error_;
@@ -5162,6 +5383,12 @@ Error SlmpClient::beginWriteRandomWordsExt(
             setError(validate_error);
             return last_error_;
         }
+        validate_error = validateExtDeviceWireSpan(
+            dword_devices[i], true, compatibility_mode_);
+        if (validate_error != Error::Ok) {
+            setError(validate_error);
+            return last_error_;
+        }
         guard_error = ensureExtProfileFeatureAllowed(dword_devices[i]);
         if (guard_error != Error::Ok) return guard_error;
         if (dword_devices[i].kind == ExtDeviceSpec::Kind::LinkDirect &&
@@ -5305,7 +5532,9 @@ Error SlmpClient::beginRegisterMonitorDevices(
 
     Error validate_error = validateDirectDeviceList(word_devices, word_count, plc_profile_, compatibility_mode_);
     if (validate_error != Error::Ok) { setError(validate_error); return last_error_; }
-    validate_error = validateDirectDeviceList(dword_devices, dword_count, plc_profile_, compatibility_mode_);
+    validate_error = validateDirectDeviceList(
+        dword_devices, dword_count, plc_profile_, compatibility_mode_,
+        DeviceListAccessWidth::DWord);
     if (validate_error != Error::Ok) { setError(validate_error); return last_error_; }
     for (size_t i = 0; i < word_count; ++i) {
         if (isLongCounterContactDevice(word_devices[i].code())) {

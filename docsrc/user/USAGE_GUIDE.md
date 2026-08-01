@@ -22,6 +22,20 @@ word API when intentionally reading 16 packed bit-device states, and use `.n`
 or `writeBitInWord` for one bit inside a word device. The library never changes
 an invalid bit-unit call into a word mask or read-modify-write operation.
 
+Every device span must fit the address namespace selected by the active wire
+format. Legacy/Q-L device specifications end at `0xFFFFFF`; iQ-R device
+specifications end at `0xFFFFFFFF`; link-direct device specifications always
+use the Q/L layout and therefore always end at `0xFFFFFF`. An ordinary
+word-device word and a direct bit consume one device number per point; an
+ordinary DWord or float32 consumes two. Word-unit access to a bit device
+consumes sixteen bit numbers per wire word, its DWord form consumes thirty-two,
+and one packed bit-block point also consumes sixteen. Native long/DWord device
+families use their protocol-defined logical width—for example, four LTN/LSTN
+current-value words represent one logical timer. A range crossing the wire
+ceiling returns `InvalidArgument` before request construction or transport
+activity. This is only a wire-representability check: the library does not use
+a PLC profile's practical device-range catalog as a pre-send address guard.
+
 ## Setup
 
 This complete TCP setup creates the transport, buffers, `slmp::SlmpClient`, and profile configuration.

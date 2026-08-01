@@ -90,6 +90,9 @@ class ApiReferenceGeneratorTests(unittest.TestCase):
             "two-request read-modify-write",
             "one packed block point representing 16 consecutive bit devices",
             "Every bit pattern from 0x0000 through 0xFFFF is valid",
+            "A device range must also fit the selected wire-format namespace",
+            "Link-direct device specifications are always Q/L layout",
+            "its DWord form consumes thirty-two",
         ):
             self.assertIn(contract_text, reference)
 
