@@ -195,6 +195,74 @@ Acceptance criteria:
 - [x] Documentation, migration notes, changelog, and generated API reference agree with the implementation.
 - [x] Final acceptance criteria verified and the item marked complete.
 
+## GOAL-SLMP-CPP-SYNC-WAIT-001 — Cooperative synchronous waiting
+
+Implementation scope: `SlmpClient` synchronous wrappers and private wait
+driver, the required `ITransport` surface, supplied Arduino TCP/UDP adapters,
+repository socket/fake transports, host and Arduino regressions, user
+documentation, generated API reference, and changelog.
+
+Target contract: every synchronous request is completed through one private
+driver. Each cycle calls `update()` first. If the operation is still active and
+that cycle made no protocol or transport progress, the driver calls the
+required `ITransport::cooperativeWait(maximum_wait_ms)` exactly once. The bound
+is positive and no greater than the remaining wrap-safe absolute transaction
+deadline. No wait occurs after progress, completion, failure, disconnect, or
+deadline expiry. The wait may yield to the scheduler/network stack or wait for
+relevant transport readiness, but it does not send, receive, retry, replay,
+complete, or mutate an SLMP request. Asynchronous `begin*`/`update()` remains
+caller-driven and never invokes the wait hook. Request admission does not
+consume timeout; the deadline starts immediately before the first transport
+write attempt.
+
+Compatibility impact: this is a source-breaking interface change. Every
+custom `ITransport` must add `cooperativeWait(uint32_t)`. Host adapters should
+yield or use bounded readiness waiting. Embedded adapters should service their
+scheduler/network stack without a long uninterruptible delay. An empty no-op
+that permits unbounded synchronous spinning is nonconforming.
+
+Acceptance criteria:
+
+1. Omitting `cooperativeWait` leaves a custom transport abstract; every
+   supplied, test, tool, and documented transport implements it explicitly.
+2. Immediate send/read progress and completion/failure invoke no wait;
+   repeated no-progress cycles invoke exactly one wait per cycle.
+3. Every wait bound is positive, does not exceed the remaining absolute
+   deadline, and retains correct timeout behavior across `uint32_t` wrap.
+4. Partial send/receive progress does not wait. Read-only and state-changing
+   success/failure preserve the established error and outcome contracts.
+5. The wait hook itself performs no send, receive, state transition, retry, or
+   replay. Supplied Arduino TCP/UDP adapters yield to the platform for at most
+   one millisecond per call.
+6. Asynchronous callers never enter the synchronous wait hook, including a
+   no-progress update cycle.
+7. User documentation, generated API, migration guidance, and changelog state
+   the required custom-transport migration and synchronous/asynchronous split.
+
+- [x] Implementation completed in this repository.
+- [x] Tests added or updated for every acceptance criterion.
+- [x] Relevant static, unit, socket integration, generated API, example, PlatformIO, and package/build checks passed on this source state.
+- [x] Codex self-review completed against the approved contract and cross-language consistency requirements.
+- [x] Live PLC checks are not required; wait scheduling and deadline bounds are deterministic transport concerns with no protocol/hardware behavior change.
+- [x] Documentation, migration notes, changelog, and generated API reference agree with the implementation.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+Self-review disposition:
+
+- Accepted and corrected: progress inference now includes state, partial-byte
+  offset, and complete TX/RX counters, so a consumed foreign response is never
+  mistaken for a no-progress cycle merely because request reception continues.
+- Accepted: a disconnected transport skips the wait hook; the next update
+  applies the existing transport-failure/outcome classification and retires
+  the request without delaying or retrying it.
+- Rejected: calling the wait hook after every active update would add latency
+  after partial send/read progress and violate the approved one-call-only-on-
+  no-progress contract.
+- No finding was deferred. The consolidated verification passed the GCC and
+  MSVC host builds, host/Arduino/socket tests, generated API freshness, both
+  ESP32 builds, six PlatformIO static-analysis environments, native packed-
+  artifact consumer, and worktree source-archive contract.
+
 ## CPP-SERIAL-006 — Busy-first ownership and independent instances
 
 Scope: all low-level `begin*` operations, synchronous state-projection helpers,

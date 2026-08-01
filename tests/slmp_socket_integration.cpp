@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "slmp_error_codes.h"
@@ -274,6 +275,12 @@ class SocketTransport : public slmp::ITransport {
         }
 #endif
         return 0;
+    }
+
+    void cooperativeWait(uint32_t maximum_wait_ms) override {
+        if (maximum_wait_ms > 0U) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(maximum_wait_ms > 1U ? 1U : maximum_wait_ms));
+        }
     }
 
     bool currentDatagramBytesRemaining(size_t& bytes) const override {

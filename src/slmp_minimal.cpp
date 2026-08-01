@@ -2104,6 +2104,36 @@ void SlmpClient::resetAsyncState() {
     async_ctx_ = AsyncContext{};
 }
 
+Error SlmpClient::waitForCompletion() {
+    while (isBusy()) {
+        const State state_before_update = state_;
+        const size_t bytes_before_update = bytes_transferred_;
+        const uint64_t tx_bytes_before_update = tx_bytes_;
+        const uint64_t rx_bytes_before_update = rx_bytes_;
+        const uint32_t update_time_ms = getTimeMs();
+
+        update(update_time_ms);
+        if (!isBusy()) {
+            continue;
+        }
+
+        const bool made_progress =
+            state_ != state_before_update || bytes_transferred_ != bytes_before_update ||
+            tx_bytes_ != tx_bytes_before_update || rx_bytes_ != rx_bytes_before_update;
+        if (made_progress || !transport_.connected()) {
+            continue;
+        }
+
+        const uint32_t before_wait_ms = getTimeMs();
+        const uint32_t elapsed_ms = before_wait_ms - request_started_ms_;
+        if (elapsed_ms >= timeout_ms_) {
+            continue;
+        }
+        transport_.cooperativeWait(timeout_ms_ - elapsed_ms);
+    }
+    return last_error_;
+}
+
 void SlmpClient::update(uint32_t now_ms) {
     if (state_ == State::Idle) return;
 
@@ -2114,11 +2144,7 @@ void SlmpClient::update(uint32_t now_ms) {
         return;
     }
 
-    if (!request_deadline_started_) {
-        request_started_ms_ = now_ms;
-        request_deadline_started_ = true;
-    }
-    if (now_ms - request_started_ms_ >= timeout_ms_) {
+    if (request_deadline_started_ && now_ms - request_started_ms_ >= timeout_ms_) {
         setError(Error::Timeout);
         transport_.close();
         resetAsyncState();
@@ -2128,6 +2154,10 @@ void SlmpClient::update(uint32_t now_ms) {
     size_t response_prefix_size = (frame_type_ == FrameType::Frame4E) ? kResponsePrefixSize4E : kResponsePrefixSize3E;
 
     if (state_ == State::Sending) {
+        if (!request_deadline_started_) {
+            request_started_ms_ = now_ms;
+            request_deadline_started_ = true;
+        }
         const size_t remaining = last_request_length_ - bytes_transferred_;
         size_t written = transport_.write(tx_buffer_ + bytes_transferred_, remaining);
         if (written > remaining) {
@@ -2719,10 +2749,7 @@ Error SlmpClient::beginReadTypeName(TypeNameInfo& out, uint32_t now_ms) {
 Error SlmpClient::readTypeName(TypeNameInfo& out) {
     Error err = beginReadTypeName(out, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::readCpuOperationState(CpuOperationState& out) {
@@ -2803,10 +2830,7 @@ Error SlmpClient::readWords(
 ) {
     Error err = beginReadWords(device, points, values, value_capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteWords(
@@ -2848,10 +2872,7 @@ Error SlmpClient::beginWriteWords(
 Error SlmpClient::writeWords(const DeviceAddress& device, const uint16_t* values, size_t count) {
     Error err = beginWriteWords(device, values, count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginReadBits(
@@ -2896,10 +2917,7 @@ Error SlmpClient::beginReadBits(
 Error SlmpClient::readBits(const DeviceAddress& device, uint16_t points, bool* values, size_t value_capacity) {
     Error err = beginReadBits(device, points, values, value_capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteBits(
@@ -2948,10 +2966,7 @@ Error SlmpClient::beginWriteBits(
 Error SlmpClient::writeBits(const DeviceAddress& device, const bool* values, size_t count) {
     Error err = beginWriteBits(device, values, count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginReadDWords(
@@ -3004,10 +3019,7 @@ Error SlmpClient::readDWords(
 ) {
     Error err = beginReadDWords(device, points, values, value_capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteDWords(
@@ -3049,10 +3061,7 @@ Error SlmpClient::beginWriteDWords(
 Error SlmpClient::writeDWords(const DeviceAddress& device, const uint32_t* values, size_t count) {
     Error err = beginWriteDWords(device, values, count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginReadFloat32s(
@@ -3105,10 +3114,7 @@ Error SlmpClient::readFloat32s(
 ) {
     Error err = beginReadFloat32s(device, points, values, value_capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteFloat32s(
@@ -3150,10 +3156,7 @@ Error SlmpClient::beginWriteFloat32s(
 Error SlmpClient::writeFloat32s(const DeviceAddress& device, const float* values, size_t count) {
     Error err = beginWriteFloat32s(device, values, count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 // -----------------------------------------------------------------------
@@ -3199,8 +3202,7 @@ Error SlmpClient::beginReadLongTimer(int head_no, int points, LongTimerResult* o
 Error SlmpClient::readLongTimer(int head_no, int points, LongTimerResult* out, size_t capacity) {
     Error err = beginReadLongTimer(head_no, points, out, capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginReadLongRetentiveTimer(int head_no, int points, LongTimerResult* out, size_t capacity, uint32_t now_ms) {
@@ -3242,8 +3244,7 @@ Error SlmpClient::beginReadLongRetentiveTimer(int head_no, int points, LongTimer
 Error SlmpClient::readLongRetentiveTimer(int head_no, int points, LongTimerResult* out, size_t capacity) {
     Error err = beginReadLongRetentiveTimer(head_no, points, out, capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::readLongTimerStates(
@@ -3295,8 +3296,7 @@ Error SlmpClient::readLongTimerStates(
         AsyncContext::Type::ReadLongTimerStates, written + 2U, getTimeMs(),
         response_data_length);
     if (error != Error::Ok) return error;
-    while (isBusy()) update(getTimeMs());
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::readLtcStates(int head_no, int points, bool* out, size_t capacity) {
@@ -3352,8 +3352,7 @@ Error SlmpClient::beginReadWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t d
 Error SlmpClient::readWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity) {
     Error err = beginReadWordsModuleBuf(slot, use_hg, dev_no, points, out, capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const uint16_t* values, size_t count, uint32_t now_ms) {
@@ -3388,8 +3387,7 @@ Error SlmpClient::beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t 
 Error SlmpClient::writeWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const uint16_t* values, size_t count) {
     Error err = beginWriteWordsModuleBuf(slot, use_hg, dev_no, values, count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginReadBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool* out, size_t capacity, uint32_t now_ms) {
@@ -3424,8 +3422,7 @@ Error SlmpClient::beginReadBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t de
 Error SlmpClient::readBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, bool* out, size_t capacity) {
     Error err = beginReadBitsModuleBuf(slot, use_hg, dev_no, points, out, capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const bool* values, size_t count, uint32_t now_ms) {
@@ -3464,8 +3461,7 @@ Error SlmpClient::beginWriteBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t d
 Error SlmpClient::writeBitsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const bool* values, size_t count) {
     Error err = beginWriteBitsModuleBuf(slot, use_hg, dev_no, values, count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 // -----------------------------------------------------------------------
@@ -3507,8 +3503,7 @@ Error SlmpClient::beginReadWordsLinkDirect(uint8_t j_net, DeviceCode code, uint3
 Error SlmpClient::readWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity) {
     Error err = beginReadWordsLinkDirect(j_net, code, dev_no, points, out, capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const uint16_t* values, size_t count, uint32_t now_ms) {
@@ -3550,8 +3545,7 @@ Error SlmpClient::beginWriteWordsLinkDirect(uint8_t j_net, DeviceCode code, uint
 Error SlmpClient::writeWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const uint16_t* values, size_t count) {
     Error err = beginWriteWordsLinkDirect(j_net, code, dev_no, values, count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginReadBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, bool* out, size_t capacity, uint32_t now_ms) {
@@ -3588,8 +3582,7 @@ Error SlmpClient::beginReadBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32
 Error SlmpClient::readBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, bool* out, size_t capacity) {
     Error err = beginReadBitsLinkDirect(j_net, code, dev_no, points, out, capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const bool* values, size_t count, uint32_t now_ms) {
@@ -3635,8 +3628,7 @@ Error SlmpClient::beginWriteBitsLinkDirect(uint8_t j_net, DeviceCode code, uint3
 Error SlmpClient::writeBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const bool* values, size_t count) {
     Error err = beginWriteBitsLinkDirect(j_net, code, dev_no, values, count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 // -----------------------------------------------------------------------
@@ -3665,8 +3657,7 @@ Error SlmpClient::beginReadMemoryWords(uint32_t head_address, uint16_t word_leng
 Error SlmpClient::readMemoryWords(uint32_t head_address, uint16_t word_length, uint16_t* out, size_t capacity) {
     Error err = beginReadMemoryWords(head_address, word_length, out, capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteMemoryWords(uint32_t head_address, const uint16_t* values, size_t count, uint32_t now_ms) {
@@ -3689,8 +3680,7 @@ Error SlmpClient::beginWriteMemoryWords(uint32_t head_address, const uint16_t* v
 Error SlmpClient::writeMemoryWords(uint32_t head_address, const uint16_t* values, size_t count) {
     Error err = beginWriteMemoryWords(head_address, values, count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 // -----------------------------------------------------------------------
@@ -3717,8 +3707,7 @@ Error SlmpClient::beginReadExtendUnitBytes(uint32_t head_address, uint16_t byte_
 Error SlmpClient::readExtendUnitBytes(uint32_t head_address, uint16_t byte_length, uint16_t module_no, uint8_t* out, size_t capacity) {
     Error err = beginReadExtendUnitBytes(head_address, byte_length, module_no, out, capacity, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::readExtendUnitWords(uint32_t head_address, uint16_t word_length, uint16_t module_no, uint16_t* out, size_t capacity) {
@@ -3758,8 +3747,7 @@ Error SlmpClient::beginWriteExtendUnitBytes(uint32_t head_address, uint16_t modu
 Error SlmpClient::writeExtendUnitBytes(uint32_t head_address, uint16_t module_no, const uint8_t* data, size_t byte_length) {
     Error err = beginWriteExtendUnitBytes(head_address, module_no, data, byte_length, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::writeExtendUnitWords(uint32_t head_address, uint16_t module_no, const uint16_t* values, size_t count) {
@@ -3779,8 +3767,7 @@ Error SlmpClient::writeExtendUnitWords(uint32_t head_address, uint16_t module_no
     }
     Error err = startAsync(AsyncContext::Type::WriteExtendUnitBytes, payload_length, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::readExtendUnitWord(uint32_t head_address, uint16_t module_no, uint16_t& value) {
@@ -3895,8 +3882,7 @@ Error SlmpClient::readArrayLabels(
 ) {
     Error err = beginReadArrayLabels(points, point_count, out, out_capacity, out_count, abbrevs, abbrev_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteArrayLabels(
@@ -3970,8 +3956,7 @@ Error SlmpClient::writeArrayLabels(
 ) {
     Error err = beginWriteArrayLabels(points, point_count, abbrevs, abbrev_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginReadRandomLabels(
@@ -4054,8 +4039,7 @@ Error SlmpClient::readRandomLabels(
         labels, label_count, out, out_capacity, out_count,
         maximum_response_data_bytes, abbrevs, abbrev_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteRandomLabels(
@@ -4121,8 +4105,7 @@ Error SlmpClient::writeRandomLabels(
 ) {
     Error err = beginWriteRandomLabels(points, point_count, abbrevs, abbrev_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::readOneWord(const DeviceAddress& device, uint16_t& value) {
@@ -4266,10 +4249,7 @@ Error SlmpClient::readRandom(
         getTimeMs()
     );
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteRandomWords(
@@ -4368,10 +4348,7 @@ Error SlmpClient::writeRandomWords(
         getTimeMs()
     );
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteRandomBits(
@@ -4434,10 +4411,7 @@ Error SlmpClient::beginWriteRandomBits(
 Error SlmpClient::writeRandomBits(const DeviceAddress* bit_devices, const bool* bit_values, size_t bit_count) {
     Error err = beginWriteRandomBits(bit_devices, bit_values, bit_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginReadBlock(
@@ -4556,10 +4530,7 @@ Error SlmpClient::readBlock(
         getTimeMs()
     );
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteBlock(
@@ -4664,10 +4635,7 @@ Error SlmpClient::writeBlock(
 ) {
     Error err = beginWriteBlock(word_blocks, word_block_count, bit_blocks, bit_block_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginRemoteRun(RemoteMode mode, RemoteClearMode clear_mode, uint32_t now_ms) {
@@ -4701,10 +4669,7 @@ Error SlmpClient::beginRemoteRun(RemoteMode mode, RemoteClearMode clear_mode, ui
 Error SlmpClient::remoteRun(RemoteMode mode, RemoteClearMode clear_mode) {
     Error err = beginRemoteRun(mode, clear_mode, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginRemoteStop(uint32_t now_ms) {
@@ -4724,10 +4689,7 @@ Error SlmpClient::beginRemoteStop(uint32_t now_ms) {
 Error SlmpClient::remoteStop() {
     Error err = beginRemoteStop(getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginRemotePause(RemoteMode mode, uint32_t now_ms) {
@@ -4751,10 +4713,7 @@ Error SlmpClient::beginRemotePause(RemoteMode mode, uint32_t now_ms) {
 Error SlmpClient::remotePause(RemoteMode mode) {
     Error err = beginRemotePause(mode, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginRemoteLatchClear(uint32_t now_ms) {
@@ -4774,10 +4733,7 @@ Error SlmpClient::beginRemoteLatchClear(uint32_t now_ms) {
 Error SlmpClient::remoteLatchClear() {
     Error err = beginRemoteLatchClear(getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginRemoteReset(uint32_t now_ms) {
@@ -4797,10 +4753,7 @@ Error SlmpClient::beginRemoteReset(uint32_t now_ms) {
 Error SlmpClient::remoteReset() {
     Error err = beginRemoteReset(getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginSelfTestLoopback(
@@ -4857,10 +4810,7 @@ Error SlmpClient::selfTestLoopback(
 ) {
     Error err = beginSelfTestLoopback(data, data_length, out, out_capacity, &out_length, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginClearError(uint32_t now_ms) {
@@ -4873,10 +4823,7 @@ Error SlmpClient::beginClearError(uint32_t now_ms) {
 Error SlmpClient::clearError() {
     Error err = beginClearError(getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginRemotePasswordUnlock(const char* password, uint32_t now_ms) {
@@ -4908,10 +4855,7 @@ Error SlmpClient::beginRemotePasswordUnlock(const char* password, uint32_t now_m
 Error SlmpClient::remotePasswordUnlock(const char* password) {
     Error err = beginRemotePasswordUnlock(password, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginRemotePasswordLock(const char* password, uint32_t now_ms) {
@@ -4943,10 +4887,7 @@ Error SlmpClient::beginRemotePasswordLock(const char* password, uint32_t now_ms)
 Error SlmpClient::remotePasswordLock(const char* password) {
     Error err = beginRemotePasswordLock(password, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) {
-        update(getTimeMs());
-    }
-    return last_error_;
+    return waitForCompletion();
 }
 
 void SlmpClient::setError(Error error, uint16_t end_code) {
@@ -5172,8 +5113,7 @@ Error SlmpClient::readRandomExt(
                                    dword_devices, dword_count, dword_values, dword_value_capacity,
                                    getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteRandomWordsExt(
@@ -5263,8 +5203,7 @@ Error SlmpClient::writeRandomWordsExt(
     Error err = beginWriteRandomWordsExt(word_devices, word_values, word_count,
                                          dword_devices, dword_values, dword_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginWriteRandomBitsExt(
@@ -5328,8 +5267,7 @@ Error SlmpClient::beginWriteRandomBitsExt(
 Error SlmpClient::writeRandomBitsExt(const ExtDeviceSpec* bit_devices, const bool* bit_values, size_t bit_count) {
     Error err = beginWriteRandomBitsExt(bit_devices, bit_values, bit_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 // ---------------------------------------------------------------------------
@@ -5393,8 +5331,7 @@ Error SlmpClient::registerMonitorDevices(
 ) {
     Error err = beginRegisterMonitorDevices(word_devices, word_count, dword_devices, dword_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginRegisterMonitorDevicesExt(
@@ -5462,8 +5399,7 @@ Error SlmpClient::registerMonitorDevicesExt(
 ) {
     Error err = beginRegisterMonitorDevicesExt(word_devices, word_count, dword_devices, dword_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 Error SlmpClient::beginRunMonitorCycle(
@@ -5510,8 +5446,7 @@ Error SlmpClient::runMonitorCycle(
         word_values, word_value_capacity, word_count,
         dword_values, dword_value_capacity, dword_count, getTimeMs());
     if (err != Error::Ok) return err;
-    while (isBusy()) { update(getTimeMs()); }
-    return last_error_;
+    return waitForCompletion();
 }
 
 }  // namespace slmp

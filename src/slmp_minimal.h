@@ -671,6 +671,23 @@ class ITransport {
     virtual size_t available() = 0;
 
     /**
+     * @brief Cooperatively wait for transport or scheduler progress.
+     *
+     * Synchronous SlmpClient operations call this exactly once after an
+     * update cycle leaves an active request without protocol or transport
+     * progress. @p maximum_wait_ms is bounded by the remaining absolute
+     * transaction deadline. The implementation may return earlier, but must
+     * relinquish execution to the platform scheduler/network stack or block
+     * for relevant transport readiness, and must not return later than the
+     * supplied bound.
+     *
+     * This operation must not send, receive, complete, retry, replay, or
+     * otherwise mutate an SLMP request. An empty implementation that leaves a
+     * synchronous caller in an unbounded tight spin does not conform.
+     */
+    virtual void cooperativeWait(uint32_t maximum_wait_ms) = 0;
+
+    /**
      * @brief Report bytes remaining in the datagram currently being read.
      *
      * Datagram transports return true after assigning @p bytes. Stream
@@ -719,7 +736,9 @@ class ITransport {
  * retries automatically. The client preflights its complete request frame,
  * maximum response frame, and caller output capacity before encoding or
  * transport activity. Only one operation may be active per instance;
- * same-instance cross-thread invocation is unsupported.
+ * same-instance cross-thread invocation is unsupported. Synchronous methods
+ * call ITransport::cooperativeWait only after an update cycle makes no
+ * progress; asynchronous begin/update operation never calls that hook.
  */
 class SlmpClient {
   public:
@@ -1541,6 +1560,7 @@ class SlmpClient {
     bool activeOperationChangesState() const;
     bool activeFailureCanBeOutcomeUnknown(Error error) const;
     Error ensureBeginIdle() const;
+    Error waitForCompletion();
     Error readLongTimerStates(
         int head_no,
         int points,

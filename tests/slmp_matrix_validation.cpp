@@ -145,6 +145,11 @@ public:
 #endif
         return (size_t)arg;
     }
+    void cooperativeWait(uint32_t maximum_wait_ms) override {
+        if (maximum_wait_ms > 0U) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(maximum_wait_ms > 1U ? 1U : maximum_wait_ms));
+        }
+    }
     bool currentDatagramBytesRemaining(size_t& bytes) const override {
         (void)bytes;
         return false;
