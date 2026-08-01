@@ -231,6 +231,15 @@ page.
 When the PLC returns a non-zero SLMP end code, low-level calls return `slmp::Error::PlcError`.
 Read `lastEndCode()` for the PLC response code and `lastErrorInfo()` when the PLC returned the structured error-information block.
 
+When that block contains at least its structured nine bytes, its network, station, module I/O,
+multidrop station, command, and subcommand must identify the active request. A mismatch is a
+malformed response: reads return `slmp::Error::ProtocolError`, while a possibly transmitted
+state-changing request returns `slmp::Error::OutcomeUnknown` with cause
+`slmp::Error::ProtocolError`. The transport generation is closed and no retry or route fallback is
+performed. Matching error information may contain trailing bytes; the complete frame remains
+available through `lastResponseFrame()`. Responses with fewer than nine error-information bytes
+retain their existing behavior.
+
 ```cpp
 slmp::highlevel::Value value;
 const slmp::Error err = slmp::highlevel::readTyped(plc, "D100:U", value);
@@ -253,6 +262,13 @@ writes, response framing, discarded foreign
 routes or 4E serials, body reads, and decoding do not restart it. Expiration
 closes the transport generation. A later operation requires an explicit
 successful reconnect.
+
+Configure this deadline with `setTimeoutMs()` only while the client is idle. Every non-zero
+`uint32_t` value is accepted while idle and applies to later requests; zero is
+`slmp::Error::InvalidArgument`. While any request is active, valid values and zero both return
+`slmp::Error::Busy` without changing `timeoutMs()`, the request state, or its deadline. The active
+request snapshots the configured value at its first transport write attempt; exact-boundary and
+32-bit clock-wrap behavior are therefore unaffected by later configuration attempts.
 
 `connect()` is a separate explicit operation. Its blocking bound and failure
 behavior belong to the selected `ITransport`; `setTimeoutMs()` controls the

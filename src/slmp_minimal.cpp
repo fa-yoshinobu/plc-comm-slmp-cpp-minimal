@@ -1835,6 +1835,7 @@ SlmpClient::SlmpClient(
       state_(State::Idle),
       bytes_transferred_(0),
       request_started_ms_(0),
+      active_timeout_ms_(0),
       request_deadline_started_(false),
       request_may_have_been_sent_(false),
       maximum_success_response_data_length_(0U),
@@ -1990,6 +1991,9 @@ uint16_t SlmpClient::monitoringTimer() const {
 }
 
 Error SlmpClient::setTimeoutMs(uint32_t timeout_ms) {
+    if (isBusy()) {
+        return Error::Busy;
+    }
     if (timeout_ms == 0U) {
         setError(Error::InvalidArgument);
         return last_error_;
@@ -2278,6 +2282,7 @@ Error SlmpClient::startAsync(
     state_ = State::Sending;
     bytes_transferred_ = 0;
     request_started_ms_ = now_ms;
+    active_timeout_ms_ = 0U;
     request_deadline_started_ = false;
     request_may_have_been_sent_ = false;
     maximum_success_response_data_length_ = maximum_success_response_data_length;
@@ -2337,6 +2342,7 @@ void SlmpClient::resetAsyncState() {
     bytes_transferred_ = 0U;
     current_response_length_ = 0U;
     current_response_matches_request_ = false;
+    active_timeout_ms_ = 0U;
     request_deadline_started_ = false;
     request_may_have_been_sent_ = false;
     maximum_success_response_data_length_ = 0U;
@@ -2365,10 +2371,10 @@ Error SlmpClient::waitForCompletion() {
 
         const uint32_t before_wait_ms = getTimeMs();
         const uint32_t elapsed_ms = before_wait_ms - request_started_ms_;
-        if (elapsed_ms >= timeout_ms_) {
+        if (elapsed_ms >= active_timeout_ms_) {
             continue;
         }
-        transport_.cooperativeWait(timeout_ms_ - elapsed_ms);
+        transport_.cooperativeWait(active_timeout_ms_ - elapsed_ms);
     }
     return last_error_;
 }
@@ -2383,7 +2389,7 @@ void SlmpClient::update(uint32_t now_ms) {
         return;
     }
 
-    if (request_deadline_started_ && now_ms - request_started_ms_ >= timeout_ms_) {
+    if (request_deadline_started_ && now_ms - request_started_ms_ >= active_timeout_ms_) {
         setError(Error::Timeout);
         transport_.close();
         resetAsyncState();
@@ -2395,6 +2401,7 @@ void SlmpClient::update(uint32_t now_ms) {
     if (state_ == State::Sending) {
         if (!request_deadline_started_) {
             request_started_ms_ = now_ms;
+            active_timeout_ms_ = timeout_ms_;
             request_deadline_started_ = true;
         }
         const size_t remaining = last_request_length_ - bytes_transferred_;
@@ -2484,18 +2491,6 @@ void SlmpClient::update(uint32_t now_ms) {
                     return;
                 }
                 last_response_length_ = current_response_length_;
-                if (current_response_matches_request_) {
-                    const size_t maximum_response_data_length =
-                        2U + (maximum_success_response_data_length_ > kMaximumPlcErrorInformationLength
-                                  ? maximum_success_response_data_length_
-                                  : kMaximumPlcErrorInformationLength);
-                    if (static_cast<size_t>(response_data_length) > maximum_response_data_length) {
-                        transport_.close();
-                        setError(Error::ProtocolError);
-                        resetAsyncState();
-                        return;
-                    }
-                }
                 if (rx_capacity_ < current_response_length_) {
                     transport_.close();
                     setError(Error::BufferTooSmall);
@@ -2567,6 +2562,19 @@ bool SlmpClient::responseIdentityMatchesRequest() const {
     return memcmp(rx_buffer_ + 2U, tx_buffer_ + 2U, 5U) == 0;
 }
 
+bool SlmpClient::errorInformationMatchesRequest(
+    const uint8_t* response_data,
+    size_t response_length
+) const {
+    if (response_data == nullptr || response_length < kMaximumPlcErrorInformationLength) {
+        return true;
+    }
+    const size_t route_offset = frame_type_ == FrameType::Frame4E ? 6U : 2U;
+    const size_t command_offset = frame_type_ == FrameType::Frame4E ? 15U : 11U;
+    return memcmp(response_data, tx_buffer_ + route_offset, 5U) == 0 &&
+           memcmp(response_data + 5U, tx_buffer_ + command_offset, 4U) == 0;
+}
+
 bool SlmpClient::activeOperationChangesState() const {
     switch (async_ctx_.type) {
         case AsyncContext::Type::WriteWords:
@@ -2623,12 +2631,20 @@ void SlmpClient::completeAsync() {
     if (end_code != 0) {
         const uint8_t* error_data = rx_buffer_ + response_prefix_size + 2U;
         const size_t error_length = last_response_length_ - (response_prefix_size + 2U);
+        if (!errorInformationMatchesRequest(error_data, error_length)) {
+            setError(Error::ProtocolError);
+            return;
+        }
         setPlcError(end_code, error_data, error_length);
         return;
     }
 
     const uint8_t* response_data = rx_buffer_ + response_prefix_size + 2U;
     size_t response_length = last_response_length_ - (response_prefix_size + 2U);
+    if (response_length > maximum_success_response_data_length_) {
+        setError(Error::ProtocolError);
+        return;
+    }
 
     switch (async_ctx_.type) {
         case AsyncContext::Type::ReadTypeName: {

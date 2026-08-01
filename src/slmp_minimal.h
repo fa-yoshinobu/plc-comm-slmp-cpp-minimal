@@ -71,6 +71,11 @@ enum class Error : uint8_t {
 
 /**
  * @brief Structured SLMP error information returned after a non-zero end code.
+ *
+ * When at least the 9-byte structured block is present, the client exposes it
+ * only after its route, command, and subcommand match the active request.
+ * Additional trailing response data is permitted and remains available from
+ * @ref SlmpClient::lastResponseFrame.
  */
 struct SlmpErrorInfo {
     bool present = false;       ///< True when the PLC response contained the 9-byte error information block.
@@ -842,9 +847,13 @@ class SlmpClient {
     /**
      * @brief Set the absolute request timeout in milliseconds. Zero is rejected.
      *
-     * The deadline starts when a request enters the sending state and is not
-     * extended by partial I/O or by discarded responses for another route or
-     * 4E serial number.
+     * This is an idle-only configuration operation. While any request is active
+     * it returns @ref Error::Busy, including when `timeout_ms` is zero, and does
+     * not alter either the configured value or the active request. The deadline
+     * starts immediately before the active request's first transport write
+     * attempt and snapshots the then-configured timeout. It is not extended by
+     * partial I/O, discarded responses for another route or 4E serial number,
+     * or later configuration attempts.
      */
     Error setTimeoutMs(uint32_t timeout_ms);
     /** @brief Get current timeout value. */
@@ -1568,6 +1577,7 @@ class SlmpClient {
     );
     void completeAsync();
     bool responseIdentityMatchesRequest() const;
+    bool errorInformationMatchesRequest(const uint8_t* response_data, size_t response_length) const;
     bool activeOperationChangesState() const;
     bool activeFailureCanBeOutcomeUnknown(Error error) const;
     Error ensureBeginIdle() const;
@@ -1627,6 +1637,7 @@ class SlmpClient {
     State state_;
     size_t bytes_transferred_;
     uint32_t request_started_ms_;
+    uint32_t active_timeout_ms_;
     bool request_deadline_started_;
     bool request_may_have_been_sent_;
     size_t maximum_success_response_data_length_;
