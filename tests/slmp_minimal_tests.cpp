@@ -3877,6 +3877,7 @@ void testHighLevelDeviceRangeCatalog() {
 
     {
         MockTransport transport;
+        transport.setSleepForWaitBound();
         uint8_t tx_buffer[256] = {};
         uint8_t rx_buffer[256] = {};
         slmp::SlmpClient plc(
@@ -3887,7 +3888,7 @@ void testHighLevelDeviceRangeCatalog() {
             sizeof(tx_buffer),
             rx_buffer,
             sizeof(rx_buffer));
-        assert(plc.setTimeoutMs(1U) == slmp::Error::Ok);
+        assert(plc.setTimeoutMs(100U) == slmp::Error::Ok);
         std::vector<uint16_t> registers(26U, 0U);
         transport.queueResponse(makeResponse3E(
             makeGenericRequest3E(0x0401U, 0x0000U),
@@ -3900,6 +3901,7 @@ void testHighLevelDeviceRangeCatalog() {
         assert(catalog.model == "timeout-sentinel");
         assert(catalog.entries.empty());
         assert(transport.writeHistory().size() == 2U);
+        assert(transport.cooperativeWaitCalls() >= 1U);
         assert(!plc.connected());
     }
 
