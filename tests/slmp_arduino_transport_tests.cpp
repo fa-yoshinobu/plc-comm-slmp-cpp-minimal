@@ -170,7 +170,8 @@ int main() {
         assert(arduino_test::delay_calls == 1U);
         assert(arduino_test::last_delay_ms == 1U);
         transport.cooperativeWait(0U);
-        assert(arduino_test::delay_calls == 1U);
+        assert(arduino_test::delay_calls == 2U);
+        assert(arduino_test::last_delay_ms == 0U);
     }
     {
         FakeUdp udp;
@@ -180,7 +181,8 @@ int main() {
         assert(arduino_test::delay_calls == 1U);
         assert(arduino_test::last_delay_ms == 1U);
         transport.cooperativeWait(0U);
-        assert(arduino_test::delay_calls == 1U);
+        assert(arduino_test::delay_calls == 2U);
+        assert(arduino_test::last_delay_ms == 0U);
     }
     {
         FakeClient client;

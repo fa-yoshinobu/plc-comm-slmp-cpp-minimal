@@ -9,6 +9,7 @@
 #include <string>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 
 namespace slmp {
 
@@ -1482,7 +1483,11 @@ Error readDeviceRangeCatalogForPlcProfile(SlmpClient& client, PlcProfile profile
     candidate.model_code = 0U;
     candidate.has_model_code = false;
     candidate.plc_profile = profile;
-    candidate.entries.reserve(40U);
+    size_t catalog_entry_count = 0U;
+    for (size_t row_index = 0; row_index < countOf(kDeviceRangeRows); ++row_index) {
+        catalog_entry_count += kDeviceRangeRows[row_index].device_count;
+    }
+    candidate.entries.reserve(catalog_entry_count);
 
     for (size_t row_index = 0; row_index < countOf(kDeviceRangeRows); ++row_index) {
         const DeviceRangeRowSpec& row = kDeviceRangeRows[row_index];
@@ -1519,7 +1524,7 @@ Error readDeviceRangeCatalogForPlcProfile(SlmpClient& client, PlcProfile profile
             entry.address_range = formatDeviceRangeAddress(device.name, entry.notation, has_upper_bound, upper_bound);
             entry.source = rule->value.source != nullptr ? rule->value.source : "";
             entry.notes = rule->value.notes != nullptr ? rule->value.notes : "";
-            candidate.entries.push_back(entry);
+            candidate.entries.push_back(std::move(entry));
         }
     }
 
@@ -1876,6 +1881,18 @@ static Error compileReadPlanImpl(const std::vector<std::string>& addresses, cons
     ReadPlan compiled;
     compiled.profile = *family;
     compiled.entries.reserve(addresses.size());
+    const CompatibilityMode canonical_mode = plcProfileDefaultsImpl(*family).compatibility_mode;
+    const size_t batch_limit = randomReadBatchLimit(canonical_mode);
+    const auto append_unique_device = [&compiled, batch_limit](
+        std::vector<DeviceAddress>& devices,
+        const DeviceAddress& device) -> Error {
+        if (containsDevice(devices, device)) return Error::Ok;
+        if (compiled.word_devices.size() + compiled.dword_devices.size() >= batch_limit) {
+            return Error::InvalidArgument;
+        }
+        devices.push_back(device);
+        return Error::Ok;
+    };
 
     for (size_t i = 0; i < addresses.size(); ++i) {
         AddressSpec spec{};
@@ -1900,7 +1917,8 @@ static Error compileReadPlanImpl(const std::vector<std::string>& addresses, cons
         if (spec.bit_index >= 0) {
             if (meta->batchable_word) {
                 kind = BatchKind::BitInWord;
-                if (!containsDevice(compiled.word_devices, spec.device)) compiled.word_devices.push_back(spec.device);
+                err = append_unique_device(compiled.word_devices, spec.device);
+                if (err != Error::Ok) return err;
             }
         } else if (getLongReadAccess(spec.device.code(), long_read) &&
                    !isRandomDwordScalarDevice(spec.device.code())) {
@@ -1912,15 +1930,18 @@ static Error compileReadPlanImpl(const std::vector<std::string>& addresses, cons
                 kind = BatchKind::BitInWord;
                 plan_spec.device = word_device;
                 plan_spec.bit_index = bit_index;
-                if (!containsDevice(compiled.word_devices, word_device)) compiled.word_devices.push_back(word_device);
+                err = append_unique_device(compiled.word_devices, word_device);
+                if (err != Error::Ok) return err;
             }
         } else if (isWordDeviceCode(meta->code) && meta->batchable_word) {
             if (valueTypeUsesDword(spec.type)) {
                 kind = BatchKind::Dword;
-                if (!containsDevice(compiled.dword_devices, spec.device)) compiled.dword_devices.push_back(spec.device);
+                err = append_unique_device(compiled.dword_devices, spec.device);
+                if (err != Error::Ok) return err;
             } else {
                 kind = BatchKind::Word;
-                if (!containsDevice(compiled.word_devices, spec.device)) compiled.word_devices.push_back(spec.device);
+                err = append_unique_device(compiled.word_devices, spec.device);
+                if (err != Error::Ok) return err;
             }
         }
         if (kind == BatchKind::None) return Error::InvalidArgument;
@@ -1929,12 +1950,7 @@ static Error compileReadPlanImpl(const std::vector<std::string>& addresses, cons
         entry.address = addresses[i];
         entry.spec = plan_spec;
         entry.kind = kind;
-        compiled.entries.push_back(entry);
-    }
-    const CompatibilityMode canonical_mode = plcProfileDefaultsImpl(*family).compatibility_mode;
-    if (compiled.word_devices.size() + compiled.dword_devices.size() >
-        randomReadBatchLimit(canonical_mode)) {
-        return Error::InvalidArgument;
+        compiled.entries.push_back(std::move(entry));
     }
     out = std::move(compiled);
     return Error::Ok;

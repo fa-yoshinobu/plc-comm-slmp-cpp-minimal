@@ -205,15 +205,16 @@ documentation, generated API reference, and changelog.
 Target contract: every synchronous request is completed through one private
 driver. Each cycle calls `update()` first. If the operation is still active and
 that cycle made no protocol or transport progress, the driver calls the
-required `ITransport::cooperativeWait(maximum_wait_ms)` exactly once. The bound
-is positive and no greater than the remaining wrap-safe absolute transaction
-deadline. No wait occurs after progress, completion, failure, disconnect, or
-deadline expiry. The wait may yield to the scheduler/network stack or wait for
-relevant transport readiness, but it does not send, receive, retry, replay,
-complete, or mutate an SLMP request. Asynchronous `begin*`/`update()` remains
-caller-driven and never invokes the wait hook. Request admission does not
-consume timeout; the deadline starts immediately before the first transport
-write attempt.
+required `ITransport::cooperativeWait(maximum_wait_ms)` exactly once. Under the
+later PERF-006 decision, the first no-progress observation passes `0` for a
+scheduler yield, consecutive no-progress passes at most `1`, and any progress
+resets the phase to yield-first. Positive bounds never exceed the remaining
+wrap-safe absolute transaction deadline. No wait occurs after completion,
+failure, disconnect, or deadline expiry. The wait does not send, receive,
+retry, replay, complete, or mutate an SLMP request. Asynchronous
+`begin*`/`update()` remains caller-driven and never invokes the wait hook.
+Request admission does not consume timeout; the deadline starts immediately
+before the first transport write attempt.
 
 Compatibility impact: this is a source-breaking interface change. Every
 custom `ITransport` must add `cooperativeWait(uint32_t)`. Host adapters should
@@ -227,8 +228,9 @@ Acceptance criteria:
    supplied, test, tool, and documented transport implements it explicitly.
 2. Immediate send/read progress and completion/failure invoke no wait;
    repeated no-progress cycles invoke exactly one wait per cycle.
-3. Every wait bound is positive, does not exceed the remaining absolute
-   deadline, and retains correct timeout behavior across `uint32_t` wrap.
+3. First no-progress uses bound `0`; a consecutive no-progress observation uses
+   at most `1`; positive bounds do not exceed the remaining absolute deadline,
+   and timeout behavior remains correct across `uint32_t` wrap.
 4. Partial send/receive progress does not wait. Read-only and state-changing
    success/failure preserve the established error and outcome contracts.
 5. The wait hook itself performs no send, receive, state transition, retry, or

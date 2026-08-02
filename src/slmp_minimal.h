@@ -741,8 +741,11 @@ class ITransport {
  * widths. These wire checks do not impose a PLC model's usable device-range
  * catalog. Only one operation may be active per instance; same-instance
  * cross-thread invocation is unsupported. Synchronous methods call
- * ITransport::cooperativeWait only after an update cycle makes no progress;
- * asynchronous begin/update operation never calls that hook.
+ * ITransport::cooperativeWait only after an update cycle makes no progress.
+ * The first consecutive no-progress cycle requests a scheduler yield with a
+ * zero-millisecond bound; later consecutive no-progress cycles use at most a
+ * one-millisecond bound and reset to yield-first after progress. Asynchronous
+ * begin/update operation never calls that hook.
  * 
  * ### Synchronous Usage Example
  * @code

@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Library: Synchronous no-progress waiting is now yield-first: the first observation uses a 0 ms
+  scheduler yield, consecutive no-progress uses at most 1 ms, and observed progress resets the
+  phase. The absolute transaction deadline remains unchanged.
+- Library: High-level read-plan and device-range construction now reserves exact known capacity,
+  rejects the batch limit during construction, and moves completed candidate storage into the
+  caller instead of copying it.
 - Samples: Made module-buffer, single/named write, monitor/Clear Error, and remote-password examples preserve or explicitly reconcile state and report outcome-unknown restoration or re-lock results.
 - CI: Added C++17 documentation-fence checks and made the maintained W6300 environment exclude the incompatible `lwIP_ESPHost` backend while participating in the PlatformIO sample build gate.
 - Release: Aligned artifact roles so the registry package contains consumer runtime, native API metadata, license, README, and ecosystem-native examples where applicable while excluding repository tests and maintainer tooling; the GitHub source archive retains tracked non-hardware validation and maintainer inputs.

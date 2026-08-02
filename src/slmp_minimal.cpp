@@ -2350,6 +2350,7 @@ void SlmpClient::resetAsyncState() {
 }
 
 Error SlmpClient::waitForCompletion() {
+    bool previous_update_made_no_progress = false;
     while (isBusy()) {
         const State state_before_update = state_;
         const size_t bytes_before_update = bytes_transferred_;
@@ -2366,6 +2367,7 @@ Error SlmpClient::waitForCompletion() {
             state_ != state_before_update || bytes_transferred_ != bytes_before_update ||
             tx_bytes_ != tx_bytes_before_update || rx_bytes_ != rx_bytes_before_update;
         if (made_progress || !transport_.connected()) {
+            previous_update_made_no_progress = false;
             continue;
         }
 
@@ -2374,7 +2376,12 @@ Error SlmpClient::waitForCompletion() {
         if (elapsed_ms >= active_timeout_ms_) {
             continue;
         }
-        transport_.cooperativeWait(active_timeout_ms_ - elapsed_ms);
+        const uint32_t remaining_ms = active_timeout_ms_ - elapsed_ms;
+        const uint32_t wait_bound_ms = previous_update_made_no_progress
+            ? (remaining_ms > 1U ? 1U : remaining_ms)
+            : 0U;
+        transport_.cooperativeWait(wait_bound_ms);
+        previous_update_made_no_progress = true;
     }
     return last_error_;
 }

@@ -11,6 +11,7 @@
 *.exe
 *.out
 build/
+build_*/
 .pio/
 .platformio-home/
 cmake-build-*/
@@ -18,6 +19,7 @@ compile_commands.json
 .vscode/
 .idea/
 __pycache__/
+.ruff_cache/
 .DS_Store
 Thumbs.db
 size-report.md

@@ -359,8 +359,11 @@ SLMP transaction after connection, not a portable connection deadline.
 Synchronous request methods use one library-owned wait loop. After `update()`
 leaves an active request without sending, receiving, completing, or failing,
 the loop calls `ITransport::cooperativeWait(maximum_wait_ms)`. The supplied
-bound never exceeds the remaining transaction deadline. A custom transport
-must implement this required method by yielding to its scheduler/network stack
+bound is `0` for the first no-progress observation, requesting a scheduler
+yield without an intentional time sleep. A consecutive no-progress observation
+uses at most `1` ms, and any observed progress resets the phase to yield-first.
+Every positive bound remains no greater than the remaining transaction deadline.
+A custom transport must implement this required method by yielding to its scheduler/network stack
 or waiting for relevant I/O readiness, may return early, and must not send,
 receive, retry, complete, or otherwise mutate the active SLMP request. An empty
 no-op implementation that permits an unbounded tight spin is not supported.

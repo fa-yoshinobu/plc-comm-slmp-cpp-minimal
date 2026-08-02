@@ -307,6 +307,10 @@ class MockTransport : public slmp::ITransport {
     size_t read(uint8_t* data, size_t length) override {
         ++read_calls_;
         normalizeQueuedResponses();
+        if (stalled_read_calls_remaining_ > 0U) {
+            --stalled_read_calls_remaining_;
+            return 0U;
+        }
         if (fail_next_read_) {
             fail_next_read_ = false;
             connected_ = false;
@@ -384,6 +388,10 @@ class MockTransport : public slmp::ITransport {
         stalled_write_calls_remaining_ = value;
     }
 
+    void setStalledReadCalls(size_t value) {
+        stalled_read_calls_remaining_ = value;
+    }
+
     void setSleepForWaitBound(bool value = true) {
         sleep_for_wait_bound_ = value;
     }
@@ -451,6 +459,7 @@ class MockTransport : public slmp::ITransport {
     size_t max_read_size_ = static_cast<size_t>(-1);
     size_t maximum_request_frame_size_ = static_cast<size_t>(-1);
     size_t stalled_write_calls_remaining_ = 0U;
+    size_t stalled_read_calls_remaining_ = 0U;
     size_t cooperative_wait_calls_ = 0U;
     std::vector<uint32_t> cooperative_wait_bounds_;
     bool sleep_for_wait_bound_ = false;
@@ -458,6 +467,12 @@ class MockTransport : public slmp::ITransport {
 };
 
 static_assert(!std::is_abstract<MockTransport>::value, "MockTransport must satisfy ITransport");
+static_assert(
+    std::is_nothrow_move_assignable<slmp::highlevel::ReadPlan>::value,
+    "ReadPlan publication must not copy or allocate after candidate completion");
+static_assert(
+    std::is_nothrow_move_assignable<slmp::highlevel::DeviceRangeCatalog>::value,
+    "DeviceRangeCatalog publication must not copy or allocate after candidate completion");
 
 struct DirectFunctionCase {
     const char* name;
@@ -2208,12 +2223,30 @@ void testOverhaulContractGuards() {
     assert(transport.lastWrite().empty());
 
     slmp::highlevel::ReadPlan non_batchable_plan;
+    assert(slmp::highlevel::compileReadPlan(
+               {"D100:U", "D101:D"}, slmp::PlcProfile::IqR, non_batchable_plan) ==
+           slmp::Error::Ok);
+    assert(non_batchable_plan.profile == slmp::PlcProfile::IqR);
+    assert(non_batchable_plan.entries.size() == 2U);
+    assert(non_batchable_plan.entries[0].address == "D100:U");
+    assert(non_batchable_plan.entries[1].address == "D101:D");
+    assert(non_batchable_plan.word_devices.size() == 1U);
+    assert(non_batchable_plan.dword_devices.size() == 1U);
     assert(slmp::highlevel::compileReadPlan({"TS10:BIT"}, slmp::PlcProfile::IqF, non_batchable_plan) ==
            slmp::Error::InvalidArgument);
+    assert(non_batchable_plan.profile == slmp::PlcProfile::IqR);
+    assert(non_batchable_plan.entries.size() == 2U);
+    assert(non_batchable_plan.entries[0].address == "D100:U");
+    assert(non_batchable_plan.entries[1].address == "D101:D");
+    assert(non_batchable_plan.word_devices.size() == 1U);
+    assert(non_batchable_plan.dword_devices.size() == 1U);
     assert(slmp::highlevel::compileReadPlan({"LTN10:D"}, slmp::PlcProfile::IqR, non_batchable_plan) ==
            slmp::Error::InvalidArgument);
     assert(slmp::highlevel::compileReadPlan({}, slmp::PlcProfile::IqR, non_batchable_plan) ==
            slmp::Error::InvalidArgument);
+    assert(non_batchable_plan.entries.size() == 2U);
+    assert(non_batchable_plan.entries[0].address == "D100:U");
+    assert(non_batchable_plan.entries[1].address == "D101:D");
     assert(transport.lastWrite().empty());
 
     assert(plc.timeoutMs() == 3000U);
@@ -5796,10 +5829,9 @@ void testCooperativeSynchronousWaitContract() {
         assert(value == 0x5678U);
         assert(transport.cooperativeWaitCalls() == 3U);
         assert(transport.cooperativeWaitBounds().size() == 3U);
-        for (uint32_t bound : transport.cooperativeWaitBounds()) {
-            assert(bound > 0U);
-            assert(bound <= 3000U);
-        }
+        assert(transport.cooperativeWaitBounds()[0] == 0U);
+        assert(transport.cooperativeWaitBounds()[1] == 1U);
+        assert(transport.cooperativeWaitBounds()[2] == 1U);
     }
 
     {
@@ -5834,6 +5866,30 @@ void testCooperativeSynchronousWaitContract() {
 
     {
         MockTransport transport;
+        transport.setStalledWriteCalls(1U);
+        size_t observed_write_calls = 0U;
+        transport.setWriteHook([&transport, &observed_write_calls]() {
+            ++observed_write_calls;
+            if (observed_write_calls == 2U) {
+                transport.setStalledReadCalls(1U);
+            }
+        });
+        uint8_t tx[128] = {};
+        uint8_t rx[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target, tx, sizeof(tx), rx, sizeof(rx));
+        transport.queueResponse(
+            makeResponse(makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0xEFU, 0xBEU}));
+        uint16_t value = 0U;
+        assert(plc.readWords(device, 1U, &value, 1U) == slmp::Error::Ok);
+        assert(value == 0xBEEFU);
+        assert(transport.cooperativeWaitBounds().size() == 2U);
+        assert(transport.cooperativeWaitBounds()[0] == 0U);
+        assert(transport.cooperativeWaitBounds()[1] == 0U);
+    }
+
+    {
+        MockTransport transport;
         transport.setStalledWriteCalls(100U);
         transport.setSleepForWaitBound();
         uint8_t tx[128] = {};
@@ -5844,9 +5900,9 @@ void testCooperativeSynchronousWaitContract() {
         uint16_t value = 0U;
         assert(plc.readWords(device, 1U, &value, 1U) == slmp::Error::Timeout);
         assert(transport.cooperativeWaitCalls() >= 1U);
-        for (uint32_t bound : transport.cooperativeWaitBounds()) {
-            assert(bound > 0U);
-            assert(bound <= 2U);
+        assert(transport.cooperativeWaitBounds().front() == 0U);
+        for (size_t index = 1U; index < transport.cooperativeWaitBounds().size(); ++index) {
+            assert(transport.cooperativeWaitBounds()[index] <= 1U);
         }
     }
 

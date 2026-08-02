@@ -91,6 +91,51 @@ disposition: live verification is not required.
       implementation.
 - [x] Final acceptance criteria verified and this item marked complete.
 
+## PERF-006 — Yield-first synchronous waiting
+
+Target contract: a synchronous request that remains active without progress first calls
+`cooperativeWait(0)` to yield without intentional sleep. A consecutive no-progress observation
+uses a positive bound of at most one millisecond and no greater than the remaining absolute
+deadline. Progress resets the phase to yield-first. Completion, failure, disconnect, and expiry do
+not wait; asynchronous operation remains caller-driven.
+
+Acceptance criteria:
+
+1. Deterministic sequences produce `0, 1, 0` for first stall, consecutive stall, then a new stall
+   after progress.
+2. The Arduino TCP and UDP adapters map bound `0` to `delay(0)` and positive bounds to at most 1 ms.
+3. Deadline boundary, wrap, state-changing outcome, and transport error behavior are unchanged.
+
+- [x] Implementation completed in `plc-comm-slmp-cpp-minimal`.
+- [x] Deterministic yield, bounded-wait, progress-reset, deadline, and Arduino adapter tests passed.
+- [x] Full MSVC/GCC builds, tests, socket integration, all six PlatformIO environments, packed
+      consumer, source archive, and generated API freshness checks passed.
+- [x] Codex final diff/API/state/timeout/packaging self-review completed with accepted findings fixed.
+- [x] No live PLC verification is required for a local wait-scheduling policy.
+- [x] User guide, migration record, changelog, generated API, and implementation agree.
+- [x] Final acceptance criteria verified.
+
+## PERF-010D — Move-based high-level plan construction
+
+Target contract: device-range catalogs reserve the exact canonical entry count; read-plan batches
+enforce their limit while being built; completed candidate catalogs/plans and entries are moved
+into their destination. A failed build leaves the caller's previous valid value unchanged.
+
+Acceptance criteria:
+
+1. Exact reserve and move assignment preserve every catalog/plan entry and ordering rule.
+2. Over-limit input fails before constructing additional entries and preserves the old plan.
+3. Public API, wire requests, errors, result order, and embedded behavior are unchanged.
+
+- [x] Implementation completed in `plc-comm-slmp-cpp-minimal`.
+- [x] Exact reserve, move publication, early limit rejection, ordering, and old-plan preservation tests passed.
+- [x] Full MSVC/GCC builds, tests, socket integration, all six PlatformIO environments, packed
+      consumer, source archive, and generated API freshness checks passed.
+- [x] Codex final diff/API/order/error/embedded/packaging self-review completed with accepted findings fixed.
+- [x] No live PLC verification is required for host container construction behavior.
+- [x] User guide, migration record, changelog, generated API, and implementation agree.
+- [x] Final acceptance criteria verified.
+
 ## SLMP-CPP-TIMEOUT-MUTATION-001 — Keep an active request deadline immutable
 
 Status: implemented and verified on 2026-08-02.
