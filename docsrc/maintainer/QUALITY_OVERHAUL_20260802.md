@@ -91,6 +91,64 @@ disposition: live verification is not required.
       implementation.
 - [x] Final acceptance criteria verified and this item marked complete.
 
+## PERF2-002 — Fully prepared high-level Poller
+
+Decision status: approved, implemented, reviewed, and verified on 2026-08-02.
+
+### Target contract
+
+Poller compilation retains the validated Random Read payload, compact entry-to-response indexes, and
+reusable typed value storage. First execution binds it to the exact client identity and canonical
+profile/frame/compatibility. Every cycle still obtains fresh serial, monitoring timer, timeout and
+lifecycle state and performs full response correlation, length, end-code, and decode validation.
+
+### Machine-verifiable acceptance criteria
+
+1. Second and later cycles do not parse addresses, validate device spans, deduplicate devices, build
+   indexes, or encode device specifications again.
+2. Prepared payload bytes remain identical while serial and monitoring timer change per cycle.
+3. Another client or a profile/frame/compatibility mismatch rejects before transport.
+4. Explicit close/reconnect of the same unchanged client may reuse the plan.
+5. Result order and typed values remain identical to `readNamed`.
+
+### Acceptance tracking
+
+- [x] Implementation and targeted repeated-cycle/binding tests completed.
+- [x] Full host, socket, header, documentation, example, package, and embedded gates passed.
+- [x] Codex final diff and cross-language self-review completed; reusable result storage and the
+      bound-client lifetime documentation findings were accepted and corrected.
+- [x] Live PLC is not required because preparation and binding are deterministic and wire bytes are vector-tested unchanged.
+- [x] Poller source documentation, usage guide, and Unreleased changelog agree.
+- [x] Final acceptance criteria verified and the item marked complete.
+
+## PERF2-007 — Direct final-offset request payload construction
+
+Decision status: approved, implemented, reviewed, and verified on 2026-08-02.
+
+### Target contract
+
+The caller-owned TX buffer is divided into a complete-frame base and the final payload view selected
+by the active 3E/4E frame. Every builder preflights the complete request and writes directly through
+that view. `startAsync` writes only the header and never shifts or recopies the full payload.
+
+### Machine-verifiable acceptance criteria
+
+1. No request-start path contains a whole-payload `memmove` or equivalent shift.
+2. All command families retain their exact request vectors in 3E/4E and legacy/iQ-R modes.
+3. Manual frame changes refresh the payload offset before the next request.
+4. Failed preflight sends nothing and preserves the prior public request evidence.
+5. Caller buffer requirements, public APIs, response matching, serial, timeout, and error behavior remain unchanged.
+
+### Acceptance tracking
+
+- [x] Implementation and complete host request-vector tests completed.
+- [x] Full host, socket, header, documentation, example, package, and embedded gates passed.
+- [x] Codex final diff and cross-language self-review completed; the duplicated post-encode
+      transport validation finding was accepted, fixed, and regression-tested.
+- [x] Live PLC is not required because this is deterministic in-buffer construction with unchanged wire vectors.
+- [x] Source documentation and Unreleased changelog agree; no migration is required.
+- [x] Final acceptance criteria verified and the item marked complete.
+
 ## PERF-006 — Yield-first synchronous waiting
 
 Target contract: a synchronous request that remains active without progress first calls

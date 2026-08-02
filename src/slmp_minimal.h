@@ -1490,6 +1490,14 @@ class SlmpClient {
     friend struct detail::SlmpClientAccess;
 
     Error validateWordReadWriteAdmission(const DeviceAddress& device);
+    Error readRandomPrepared(
+        const uint8_t* payload,
+        size_t payload_length,
+        uint16_t* word_values,
+        size_t word_count,
+        uint32_t* dword_values,
+        size_t dword_count
+    );
 
     enum class State : uint8_t {
         Idle,
@@ -1565,6 +1573,7 @@ class SlmpClient {
         } data;
     };
 
+    // Precondition: validateAsyncCapacity() succeeded before the payload was written.
     Error startAsync(
         AsyncContext::Type type,
         size_t payload_length,
@@ -1584,6 +1593,7 @@ class SlmpClient {
     bool activeOperationChangesState() const;
     bool activeFailureCanBeOutcomeUnknown(Error error) const;
     Error ensureBeginIdle() const;
+    void refreshRequestPayloadView();
     Error waitForCompletion();
     Error readLongTimerStates(
         int head_no,
@@ -1611,6 +1621,10 @@ class SlmpClient {
     Error ensureExtProfileFeatureAllowed(const ExtDeviceSpec& spec);
 
     ITransport& transport_;
+    // Caller-owned complete request frame and the final in-frame payload view.
+    // Builders write through tx_buffer_ directly at the selected frame header offset.
+    uint8_t* tx_frame_buffer_;
+    size_t tx_frame_capacity_;
     uint8_t* tx_buffer_;
     size_t tx_capacity_;
     uint8_t* rx_buffer_;

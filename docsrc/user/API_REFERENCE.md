@@ -1201,7 +1201,9 @@ Report the unread bytes in the currently parsed UDP datagram.
 
 Reusable snapshot poller that keeps one compiled read plan.
 
-This class does not sleep. The caller controls timing and repeatedly calls readOnce from a scheduler, main loop, or RTOS task.
+Compilation also owns the validated Random Read payload, compact result indexes, and reusable value storage. The first execution binds the poller to the exact client identity and canonical profile/frame/compatibility. Every execution still applies the client's current serial, monitoring timer, timeout, connection lifecycle, and complete response validation.
+
+This class does not sleep. The caller controls timing and repeatedly calls readOnce from a scheduler, main loop, or RTOS task. Use a separate Poller for another client instance or configuration. A client bound by the first execution must outlive the Poller; destroying that client invalidates the binding even if another client is later constructed at the same address.
 
 #### Member Functions
 

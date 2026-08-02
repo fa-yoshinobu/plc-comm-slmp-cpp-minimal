@@ -675,7 +675,17 @@ the point limit fail; the application must explicitly issue and label multiple
 requests when different acquisition times are acceptable.
 ## Polling
 
-`slmp::highlevel::Poller` stores one compiled `slmp::highlevel::ReadPlan` so repeated reads do not re-parse the address strings.
+`slmp::highlevel::Poller` stores one compiled `slmp::highlevel::ReadPlan`, one
+validated Random Read payload, compact result indexes, and reusable value
+storage. Repeated reads therefore do not re-parse addresses, revalidate device
+spans, rebuild indexes, or re-encode device specifications. Each cycle still
+uses the current client serial, monitoring timer, timeout and lifecycle, and
+validates the complete response. The first cycle binds the Poller to that exact
+client and its profile/frame/compatibility; use another Poller for another
+client or configuration. Explicit close/reconnect of the same unchanged client
+does not invalidate the prepared plan. The bound client must outlive the Poller;
+destroying it invalidates the binding even if another client is constructed at
+the same memory address.
 
 ```cpp
 #include <Arduino.h>
@@ -703,6 +713,7 @@ uint8_t txBuffer[192] = {};
 uint8_t rxBuffer[192] = {};
 slmp::SlmpClient plc(transport, kProfile, slmp::TargetAddress{0x00, 0xFF, slmp::module_io::OwnStation, 0x00}, txBuffer, sizeof(txBuffer), rxBuffer, sizeof(rxBuffer));
 slmp::highlevel::Poller poller;
+slmp::highlevel::Snapshot snapshot;
 
 void setup() {
     Serial.begin(115200);
@@ -715,7 +726,6 @@ void setup() {
 }
 
 void loop() {
-    slmp::highlevel::Snapshot snapshot;
     const slmp::Error err = poller.readOnce(plc, snapshot);
     Serial.printf("poller: %s values=%u\n", slmp::errorString(err), static_cast<unsigned>(snapshot.size()));
     delay(1000);

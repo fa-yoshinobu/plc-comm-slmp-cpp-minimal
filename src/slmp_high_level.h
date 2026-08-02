@@ -642,14 +642,23 @@ Error writeNamed(SlmpClient& client, const Snapshot& updates);
  * @class Poller
  * @brief Reusable snapshot poller that keeps one compiled read plan.
  *
+ * Compilation also owns the validated Random Read payload, compact result
+ * indexes, and reusable value storage. The first execution binds the poller to
+ * the exact client identity and canonical profile/frame/compatibility. Every
+ * execution still applies the client's current serial, monitoring timer,
+ * timeout, connection lifecycle, and complete response validation.
+ *
  * This class does not sleep. The caller controls timing and repeatedly calls
- * @ref readOnce from a scheduler, main loop, or RTOS task.
+ * @ref readOnce from a scheduler, main loop, or RTOS task. Use a separate
+ * Poller for another client instance or configuration. A client bound by the
+ * first execution must outlive the Poller; destroying that client invalidates
+ * the binding even if another client is later constructed at the same address.
  */
 class Poller {
   public:
     Poller() = default;
     /** @brief Construct a poller from an already-compiled plan. */
-    explicit Poller(const ReadPlan& plan) : plan_(plan) {}
+    explicit Poller(const ReadPlan& plan);
 
     /** @brief Compile and store one reusable read plan with an explicit PLC profile. */
     Error compile(const std::vector<std::string>& addresses, PlcProfile family);
@@ -664,7 +673,17 @@ class Poller {
     const ReadPlan& plan() const { return plan_; }
 
   private:
+    Error prepare(const ReadPlan& plan);
+
     ReadPlan plan_;
+    std::vector<uint8_t> prepared_payload_;
+    std::vector<size_t> prepared_value_indexes_;
+    mutable std::vector<uint16_t> prepared_word_values_;
+    mutable std::vector<uint32_t> prepared_dword_values_;
+    mutable const SlmpClient* bound_client_ = nullptr;
+    FrameType prepared_frame_type_ = FrameType::Frame3E;
+    CompatibilityMode prepared_compatibility_mode_ = CompatibilityMode::Legacy;
+    bool prepared_ = false;
 };
 
 /** @} */ // end of SLMP_HighLevel

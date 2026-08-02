@@ -20,6 +20,23 @@ struct SlmpClientAccess {
         SlmpClient& client, const DeviceAddress& device) {
         return client.validateWordReadWriteAdmission(device);
     }
+
+    static Error readRandomPrepared(
+        SlmpClient& client,
+        const uint8_t* payload,
+        size_t payload_length,
+        uint16_t* word_values,
+        size_t word_count,
+        uint32_t* dword_values,
+        size_t dword_count) {
+        return client.readRandomPrepared(
+            payload,
+            payload_length,
+            word_values,
+            word_count,
+            dword_values,
+            dword_count);
+    }
 };
 
 }  // namespace detail
@@ -1961,6 +1978,126 @@ Error compileReadPlan(const std::vector<std::string>& addresses, PlcProfile fami
     return compileReadPlanImpl(addresses, &family, out);
 }
 
+static Error validatePreparedReadPlan(
+    const ReadPlan& plan,
+    PlcProfile family,
+    std::vector<size_t>& value_indexes) {
+    if (plan.profile != family || plan.entries.empty()) return Error::InvalidArgument;
+    const CompatibilityMode mode = plcProfileDefaultsImpl(family).compatibility_mode;
+    const size_t total_devices = plan.word_devices.size() + plan.dword_devices.size();
+    if (total_devices == 0U || total_devices > randomReadBatchLimit(mode) ||
+        plan.word_devices.size() > 0xFFU || plan.dword_devices.size() > 0xFFU) {
+        return Error::InvalidArgument;
+    }
+    const uint64_t maximum_device_number =
+        mode == CompatibilityMode::Legacy ? 0xFFFFFFULL : 0xFFFFFFFFULL;
+    const auto validate_batch = [family, maximum_device_number](
+        const std::vector<DeviceAddress>& devices,
+        bool dword) -> Error {
+        for (const DeviceAddress& device : devices) {
+            const DeviceMeta* meta = findDeviceMetaByCode(device.code());
+            if (meta == nullptr || device.profile() != family ||
+                !isDeviceSupportedForPlcProfile(*meta, &family) ||
+                (!meta->batchable_word &&
+                 !(dword == false && isPlainBitWordBatchable(device.code())))) {
+                return Error::InvalidArgument;
+            }
+            if (dword && !isWordDeviceCode(device.code())) return Error::InvalidArgument;
+            LongReadAccess long_read{};
+            if (getLongReadAccess(device.code(), long_read) &&
+                !isRandomDwordScalarDevice(device.code())) {
+                return Error::InvalidArgument;
+            }
+            if (!dword && isRandomDwordScalarDevice(device.code())) {
+                return Error::InvalidArgument;
+            }
+            const uint64_t consumed_points = dword && !isRandomDwordScalarDevice(device.code())
+                ? 2U
+                : 1U;
+            const uint64_t start = static_cast<uint64_t>(device.number());
+            if (start > maximum_device_number ||
+                consumed_points - 1U > maximum_device_number - start) {
+                return Error::InvalidArgument;
+            }
+        }
+        return Error::Ok;
+    };
+    if (validate_batch(plan.word_devices, false) != Error::Ok ||
+        validate_batch(plan.dword_devices, true) != Error::Ok) {
+        return Error::InvalidArgument;
+    }
+    value_indexes.clear();
+    value_indexes.reserve(plan.entries.size());
+    for (size_t i = 0; i < plan.entries.size(); ++i) {
+        const ReadPlanEntry& entry = plan.entries[i];
+        const DeviceMeta* meta = findDeviceMetaByCode(entry.spec.device.code());
+        LongReadAccess long_read{};
+        if (meta == nullptr || entry.spec.device.profile() != family ||
+            (getLongReadAccess(entry.spec.device.code(), long_read) &&
+             !isRandomDwordScalarDevice(entry.spec.device.code()))) {
+            return Error::InvalidArgument;
+        }
+        const std::vector<DeviceAddress>* batch = nullptr;
+        switch (entry.kind) {
+            case BatchKind::Word:
+                if (!isWordDeviceCode(entry.spec.device.code()) || !meta->batchable_word ||
+                    entry.spec.bit_index != -1 ||
+                    (entry.spec.type != ValueType::U16 && entry.spec.type != ValueType::S16)) {
+                    return Error::InvalidArgument;
+                }
+                batch = &plan.word_devices;
+                break;
+            case BatchKind::Dword:
+                if (!isWordDeviceCode(entry.spec.device.code()) || !meta->batchable_word ||
+                    entry.spec.bit_index != -1 || !valueTypeUsesDword(entry.spec.type)) {
+                    return Error::InvalidArgument;
+                }
+                batch = &plan.dword_devices;
+                break;
+            case BatchKind::BitInWord:
+                if (entry.spec.type != ValueType::Bit || entry.spec.bit_index < 0 ||
+                    entry.spec.bit_index > 15 ||
+                    (!meta->batchable_word && !isPlainBitWordBatchable(entry.spec.device.code()))) {
+                    return Error::InvalidArgument;
+                }
+                batch = &plan.word_devices;
+                break;
+            case BatchKind::None:
+            default:
+                return Error::InvalidArgument;
+        }
+        const uint64_t expected_key = deviceKey(entry.spec.device);
+        size_t found_index = batch->size();
+        for (size_t j = 0; j < batch->size(); ++j) {
+            if (deviceKey((*batch)[j]) == expected_key) {
+                found_index = j;
+                break;
+            }
+        }
+        if (found_index == batch->size()) return Error::InvalidArgument;
+        value_indexes.push_back(found_index);
+    }
+    return Error::Ok;
+}
+
+static void appendPreparedDevice(
+    std::vector<uint8_t>& payload,
+    const DeviceAddress& device,
+    CompatibilityMode mode) {
+    const uint32_t number = device.number();
+    payload.push_back(static_cast<uint8_t>(number & 0xFFU));
+    payload.push_back(static_cast<uint8_t>((number >> 8U) & 0xFFU));
+    payload.push_back(static_cast<uint8_t>((number >> 16U) & 0xFFU));
+    if (mode == CompatibilityMode::Legacy) {
+        payload.push_back(static_cast<uint8_t>(static_cast<uint16_t>(device.code()) & 0xFFU));
+        return;
+    }
+    payload.push_back(static_cast<uint8_t>((number >> 24U) & 0xFFU));
+    const uint16_t code = static_cast<uint16_t>(device.code());
+    payload.push_back(static_cast<uint8_t>(code & 0xFFU));
+    payload.push_back(static_cast<uint8_t>((code >> 8U) & 0xFFU));
+}
+
 Error readNamed(SlmpClient& client, const std::vector<std::string>& addresses, Snapshot& out) {
     if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
@@ -2121,13 +2258,114 @@ Error writeNamed(SlmpClient& client, const Snapshot& updates) {
         dword_devices.size());
 }
 
+Poller::Poller(const ReadPlan& plan) {
+    (void)prepare(plan);
+}
+
+Error Poller::prepare(const ReadPlan& plan) {
+    if (!isSpecifiedPlcProfile(plan.profile)) return Error::InvalidArgument;
+    std::vector<size_t> value_indexes;
+    Error error = validatePreparedReadPlan(plan, plan.profile, value_indexes);
+    if (error != Error::Ok) return error;
+
+    const PlcProfileDefaults defaults = plcProfileDefaultsImpl(plan.profile);
+    const size_t spec_size = defaults.compatibility_mode == CompatibilityMode::Legacy ? 4U : 6U;
+    std::vector<uint8_t> payload;
+    payload.reserve(2U + (plan.word_devices.size() + plan.dword_devices.size()) * spec_size);
+    payload.push_back(static_cast<uint8_t>(plan.word_devices.size()));
+    payload.push_back(static_cast<uint8_t>(plan.dword_devices.size()));
+    for (const DeviceAddress& device : plan.word_devices) {
+        appendPreparedDevice(payload, device, defaults.compatibility_mode);
+    }
+    for (const DeviceAddress& device : plan.dword_devices) {
+        appendPreparedDevice(payload, device, defaults.compatibility_mode);
+    }
+
+    plan_ = plan;
+    prepared_payload_ = std::move(payload);
+    prepared_value_indexes_ = std::move(value_indexes);
+    prepared_word_values_.assign(plan.word_devices.size(), 0U);
+    prepared_dword_values_.assign(plan.dword_devices.size(), 0U);
+    prepared_frame_type_ = defaults.frame_type;
+    prepared_compatibility_mode_ = defaults.compatibility_mode;
+    bound_client_ = nullptr;
+    prepared_ = true;
+    return Error::Ok;
+}
+
 Error Poller::compile(const std::vector<std::string>& addresses, PlcProfile family) {
     if (!isSpecifiedPlcProfile(family)) return Error::InvalidArgument;
-    return compileReadPlanImpl(addresses, &family, plan_);
+    ReadPlan compiled;
+    const Error error = compileReadPlanImpl(addresses, &family, compiled);
+    if (error != Error::Ok) return error;
+    return prepare(compiled);
 }
 
 Error Poller::readOnce(SlmpClient& client, Snapshot& out) const {
-    return readNamed(client, plan_, out);
+    if (client.isBusy()) return Error::Busy;
+    if (!prepared_ || client.plcProfile() != plan_.profile ||
+        client.frameType() != prepared_frame_type_ ||
+        client.compatibilityMode() != prepared_compatibility_mode_) {
+        return Error::InvalidArgument;
+    }
+    if (bound_client_ != nullptr && bound_client_ != &client) {
+        return Error::InvalidArgument;
+    }
+    bound_client_ = &client;
+    Error error = detail::SlmpClientAccess::readRandomPrepared(
+        client,
+        prepared_payload_.data(),
+        prepared_payload_.size(),
+        prepared_word_values_.empty() ? nullptr : prepared_word_values_.data(),
+        prepared_word_values_.size(),
+        prepared_dword_values_.empty() ? nullptr : prepared_dword_values_.data(),
+        prepared_dword_values_.size());
+    if (error != Error::Ok) {
+        out.clear();
+        return error;
+    }
+
+    bool output_layout_matches = out.size() == plan_.entries.size();
+    if (output_layout_matches) {
+        for (size_t i = 0; i < plan_.entries.size(); ++i) {
+            if (out[i].address != plan_.entries[i].address) {
+                output_layout_matches = false;
+                break;
+            }
+        }
+    }
+    if (!output_layout_matches) {
+        Snapshot prepared_output;
+        prepared_output.reserve(plan_.entries.size());
+        for (const ReadPlanEntry& entry : plan_.entries) {
+            NamedValue item;
+            item.address = entry.address;
+            prepared_output.push_back(std::move(item));
+        }
+        out = std::move(prepared_output);
+    }
+
+    for (size_t i = 0; i < plan_.entries.size(); ++i) {
+        const ReadPlanEntry& entry = plan_.entries[i];
+        const size_t value_index = prepared_value_indexes_[i];
+        switch (entry.kind) {
+            case BatchKind::Word:
+                out[i].value = decodeWordValue(prepared_word_values_[value_index], entry.spec.type);
+                break;
+            case BatchKind::BitInWord: {
+                const uint16_t word = prepared_word_values_[value_index];
+                out[i].value = Value::bitValue(((word >> entry.spec.bit_index) & 1U) != 0U);
+                break;
+            }
+            case BatchKind::Dword:
+                out[i].value = decodeDwordValue(prepared_dword_values_[value_index], entry.spec.type);
+                break;
+            case BatchKind::None:
+            default:
+                return Error::InvalidArgument;
+        }
+    }
+    return Error::Ok;
 }
 
 }  // namespace highlevel

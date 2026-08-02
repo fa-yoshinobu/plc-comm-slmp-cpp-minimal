@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Library: Every request builder now writes payload bytes directly at the final 3E/4E header offset in the caller-owned TX buffer; request start no longer shifts the complete payload with `memmove`.
+- Library: `highlevel::Poller` now retains one validated Random Read payload, compact result indexes, and reusable value storage. Each cycle copies the prepared payload once while retaining fresh serial, monitoring timer, timeout, lifecycle, response checks, and exact client/profile/frame/compatibility binding.
+- Tests: Added repeated Poller payload identity, dynamic monitoring-timer, and cross-client rejection coverage; the complete request-vector suite also verifies direct final-offset encoding.
 - Library: Synchronous no-progress waiting is now yield-first: the first observation uses a 0 ms
   scheduler yield, consecutive no-progress uses at most 1 ms, and observed progress resets the
   phase. The absolute transaction deadline remains unchanged.

@@ -1807,8 +1807,10 @@ SlmpClient::SlmpClient(
     size_t rx_capacity
 )
     : transport_(transport),
-      tx_buffer_(tx_buffer),
-      tx_capacity_(tx_capacity),
+      tx_frame_buffer_(tx_buffer),
+      tx_frame_capacity_(tx_capacity),
+      tx_buffer_(nullptr),
+      tx_capacity_(0U),
       rx_buffer_(rx_buffer),
       rx_capacity_(rx_capacity),
       target_(target),
@@ -1840,6 +1842,7 @@ SlmpClient::SlmpClient(
       request_may_have_been_sent_(false),
       maximum_success_response_data_length_(0U),
       async_ctx_{} {
+    refreshRequestPayloadView();
     if (!isConnectionSelectablePlcProfile(profile)) {
         setError(Error::InvalidArgument);
     }
@@ -1898,8 +1901,9 @@ bool SlmpClient::connect(const char* host, uint16_t port) {
     }
     if (host == nullptr || host[0] == '\0' || isIpv6Literal(host) || port == 0 ||
         !isConnectionSelectablePlcProfile(plc_profile_) ||
-        tx_buffer_ == nullptr || rx_buffer_ == nullptr ||
-        tx_capacity_ < kRequestHeaderSize4E || rx_capacity_ < kResponsePrefixSize4E + 2U) {
+        tx_frame_buffer_ == nullptr || tx_buffer_ == nullptr || rx_buffer_ == nullptr ||
+        tx_frame_capacity_ < kRequestHeaderSize4E ||
+        rx_capacity_ < kResponsePrefixSize4E + 2U) {
         setError(Error::InvalidArgument);
         return false;
     }
@@ -1949,6 +1953,7 @@ Error SlmpClient::setPlcProfile(PlcProfile profile) {
     frame_type_ = frameTypeForPlcProfile(profile);
     compatibility_mode_ = compatibilityModeForPlcProfile(profile);
     block_access_enabled_ = !profileDisablesBlockAccess(profile);
+    refreshRequestPayloadView();
     return Error::Ok;
 }
 
@@ -1965,6 +1970,7 @@ Error SlmpClient::setManualProfile(PlcProfile profile, FrameType frame_type, Com
     frame_type_ = frame_type;
     compatibility_mode_ = mode;
     block_access_enabled_ = !profileDisablesBlockAccess(profile);
+    refreshRequestPayloadView();
     return Error::Ok;
 }
 
@@ -2043,7 +2049,7 @@ const ProfileFeatureErrorInfo& SlmpClient::lastProfileFeatureErrorInfo() const {
 }
 
 const uint8_t* SlmpClient::lastRequestFrame() const {
-    return tx_buffer_;
+    return tx_frame_buffer_;
 }
 
 size_t SlmpClient::lastRequestFrameLength() const {
@@ -2067,12 +2073,12 @@ Error SlmpClient::startAsync(
     size_t payload_length,
     uint32_t now_ms,
     size_t maximum_success_response_data_length,
-    bool no_response,
+    bool /*no_response*/,
     bool extended_ql_layout
 ) {
-    const Error capacity_error = validateAsyncCapacity(
-        payload_length, maximum_success_response_data_length, no_response);
-    if (capacity_error != Error::Ok) return capacity_error;
+    // Every builder performs validateAsyncCapacity() before it writes the payload.
+    // Do not repeat transport/lifecycle queries after that commit point: a second
+    // failure would leave the previously published diagnostic frame overwritten.
     const size_t request_header_size =
         (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
 
@@ -2247,35 +2253,31 @@ Error SlmpClient::startAsync(
     uint16_t serial = serial_;
     serial_ = static_cast<uint16_t>(serial_ + 1U);
 
-    if (payload_length > 0) {
-        memmove(tx_buffer_ + request_header_size, tx_buffer_, payload_length);
-    }
-
     if (frame_type_ == FrameType::Frame4E) {
-        tx_buffer_[0] = kRequestSubheader4E0;
-        tx_buffer_[1] = kRequestSubheader4E1;
-        writeLe16(tx_buffer_ + 2, serial);
-        tx_buffer_[4] = 0x00;
-        tx_buffer_[5] = 0x00;
-        tx_buffer_[6] = target_.network;
-        tx_buffer_[7] = target_.station;
-        writeLe16(tx_buffer_ + 8, target_.module_io);
-        tx_buffer_[10] = target_.multidrop;
-        writeLe16(tx_buffer_ + 11, static_cast<uint16_t>(6U + payload_length));
-        writeLe16(tx_buffer_ + 13, monitoring_timer_);
-        writeLe16(tx_buffer_ + 15, command);
-        writeLe16(tx_buffer_ + 17, subcommand);
+        tx_frame_buffer_[0] = kRequestSubheader4E0;
+        tx_frame_buffer_[1] = kRequestSubheader4E1;
+        writeLe16(tx_frame_buffer_ + 2, serial);
+        tx_frame_buffer_[4] = 0x00;
+        tx_frame_buffer_[5] = 0x00;
+        tx_frame_buffer_[6] = target_.network;
+        tx_frame_buffer_[7] = target_.station;
+        writeLe16(tx_frame_buffer_ + 8, target_.module_io);
+        tx_frame_buffer_[10] = target_.multidrop;
+        writeLe16(tx_frame_buffer_ + 11, static_cast<uint16_t>(6U + payload_length));
+        writeLe16(tx_frame_buffer_ + 13, monitoring_timer_);
+        writeLe16(tx_frame_buffer_ + 15, command);
+        writeLe16(tx_frame_buffer_ + 17, subcommand);
     } else {
-        tx_buffer_[0] = kRequestSubheader3E0;
-        tx_buffer_[1] = kRequestSubheader3E1;
-        tx_buffer_[2] = target_.network;
-        tx_buffer_[3] = target_.station;
-        writeLe16(tx_buffer_ + 4, target_.module_io);
-        tx_buffer_[6] = target_.multidrop;
-        writeLe16(tx_buffer_ + 7, static_cast<uint16_t>(6U + payload_length));
-        writeLe16(tx_buffer_ + 9, monitoring_timer_);
-        writeLe16(tx_buffer_ + 11, command);
-        writeLe16(tx_buffer_ + 13, subcommand);
+        tx_frame_buffer_[0] = kRequestSubheader3E0;
+        tx_frame_buffer_[1] = kRequestSubheader3E1;
+        tx_frame_buffer_[2] = target_.network;
+        tx_frame_buffer_[3] = target_.station;
+        writeLe16(tx_frame_buffer_ + 4, target_.module_io);
+        tx_frame_buffer_[6] = target_.multidrop;
+        writeLe16(tx_frame_buffer_ + 7, static_cast<uint16_t>(6U + payload_length));
+        writeLe16(tx_frame_buffer_ + 9, monitoring_timer_);
+        writeLe16(tx_frame_buffer_ + 11, command);
+        writeLe16(tx_frame_buffer_ + 13, subcommand);
     }
 
     last_request_length_ = request_header_size + payload_length;
@@ -2312,9 +2314,7 @@ Error SlmpClient::validateAsyncCapacity(
         setError(Error::NotConnected);
         return last_error_;
     }
-    const size_t request_header_size =
-        (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
-    if (tx_capacity_ < request_header_size + payload_length) {
+    if (tx_capacity_ < payload_length) {
         setError(Error::BufferTooSmall);
         return last_error_;
     }
@@ -2335,6 +2335,17 @@ Error SlmpClient::validateAsyncCapacity(
 
 Error SlmpClient::ensureBeginIdle() const {
     return isBusy() ? Error::Busy : Error::Ok;
+}
+
+void SlmpClient::refreshRequestPayloadView() {
+    tx_buffer_ = nullptr;
+    tx_capacity_ = 0U;
+    const size_t request_header_size =
+        (frame_type_ == FrameType::Frame4E) ? kRequestHeaderSize4E : kRequestHeaderSize3E;
+    if (tx_frame_buffer_ != nullptr && tx_frame_capacity_ >= request_header_size) {
+        tx_buffer_ = tx_frame_buffer_ + request_header_size;
+        tx_capacity_ = tx_frame_capacity_ - request_header_size;
+    }
 }
 
 void SlmpClient::resetAsyncState() {
@@ -2412,7 +2423,7 @@ void SlmpClient::update(uint32_t now_ms) {
             request_deadline_started_ = true;
         }
         const size_t remaining = last_request_length_ - bytes_transferred_;
-        size_t written = transport_.write(tx_buffer_ + bytes_transferred_, remaining);
+        size_t written = transport_.write(tx_frame_buffer_ + bytes_transferred_, remaining);
         if (written > remaining) {
             setError(Error::TransportError);
             transport_.close();
@@ -2563,10 +2574,10 @@ void SlmpClient::update(uint32_t now_ms) {
 
 bool SlmpClient::responseIdentityMatchesRequest() const {
     if (frame_type_ == FrameType::Frame4E) {
-        return readLe16(rx_buffer_ + 2U) == readLe16(tx_buffer_ + 2U) &&
-               memcmp(rx_buffer_ + 6U, tx_buffer_ + 6U, 5U) == 0;
+        return readLe16(rx_buffer_ + 2U) == readLe16(tx_frame_buffer_ + 2U) &&
+               memcmp(rx_buffer_ + 6U, tx_frame_buffer_ + 6U, 5U) == 0;
     }
-    return memcmp(rx_buffer_ + 2U, tx_buffer_ + 2U, 5U) == 0;
+    return memcmp(rx_buffer_ + 2U, tx_frame_buffer_ + 2U, 5U) == 0;
 }
 
 bool SlmpClient::errorInformationMatchesRequest(
@@ -2578,8 +2589,8 @@ bool SlmpClient::errorInformationMatchesRequest(
     }
     const size_t route_offset = frame_type_ == FrameType::Frame4E ? 6U : 2U;
     const size_t command_offset = frame_type_ == FrameType::Frame4E ? 15U : 11U;
-    return memcmp(response_data, tx_buffer_ + route_offset, 5U) == 0 &&
-           memcmp(response_data + 5U, tx_buffer_ + command_offset, 4U) == 0;
+    return memcmp(response_data, tx_frame_buffer_ + route_offset, 5U) == 0 &&
+           memcmp(response_data + 5U, tx_frame_buffer_ + command_offset, 4U) == 0;
 }
 
 bool SlmpClient::activeOperationChangesState() const {
@@ -2778,13 +2789,13 @@ void SlmpClient::completeAsync() {
                 setError(Error::ProtocolError);
                 return;
             }
-            const size_t expected_length = readLe16(tx_buffer_ + request_header_size);
+            const size_t expected_length = readLe16(tx_frame_buffer_ + request_header_size);
             if (loopback_size != expected_length ||
                 last_request_length_ != request_header_size + 2U + expected_length) {
                 setError(Error::ProtocolError);
                 return;
             }
-            if (memcmp(response_data + 2U, tx_buffer_ + request_header_size + 2U, loopback_size) != 0) {
+            if (memcmp(response_data + 2U, tx_frame_buffer_ + request_header_size + 2U, loopback_size) != 0) {
                 setError(Error::ProtocolError);
                 return;
             }
@@ -4499,6 +4510,42 @@ Error SlmpClient::readRandom(
         getTimeMs()
     );
     if (err != Error::Ok) return err;
+    return waitForCompletion();
+}
+
+Error SlmpClient::readRandomPrepared(
+    const uint8_t* payload,
+    size_t payload_length,
+    uint16_t* word_values,
+    size_t word_count,
+    uint32_t* dword_values,
+    size_t dword_count
+) {
+    Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::Random);
+    if (guard_error != Error::Ok) return guard_error;
+    if (payload == nullptr || payload_length < 2U ||
+        validateRandomReadLikeCounts(
+            word_count, dword_count, compatibility_mode_, false, plc_profile_) != Error::Ok ||
+        (word_count > 0U && word_values == nullptr) ||
+        (dword_count > 0U && dword_values == nullptr)) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    const size_t response_data_length = word_count * 2U + dword_count * 4U;
+    const Error capacity_error = validateAsyncCapacity(payload_length, response_data_length);
+    if (capacity_error != Error::Ok) return capacity_error;
+
+    memcpy(tx_buffer_, payload, payload_length);
+    async_ctx_.data.readRandom.word_values = word_values;
+    async_ctx_.data.readRandom.word_count = static_cast<uint16_t>(word_count);
+    async_ctx_.data.readRandom.dword_values = dword_values;
+    async_ctx_.data.readRandom.dword_count = static_cast<uint16_t>(dword_count);
+    Error error = startAsync(
+        AsyncContext::Type::ReadRandom,
+        payload_length,
+        getTimeMs(),
+        response_data_length);
+    if (error != Error::Ok) return error;
     return waitForCompletion();
 }
 

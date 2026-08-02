@@ -242,7 +242,8 @@ class MockTransport : public slmp::ITransport {
     }
 
     bool connected() const override {
-        return connected_;
+        ++connected_calls_;
+        return connected_ && connected_calls_ <= connected_true_call_limit_;
     }
 
     size_t maximumRequestFrameSize() const override {
@@ -396,6 +397,14 @@ class MockTransport : public slmp::ITransport {
         sleep_for_wait_bound_ = value;
     }
 
+    void setConnectedTrueCallLimit(size_t value) {
+        connected_true_call_limit_ = value;
+    }
+
+    size_t connectedCalls() const {
+        return connected_calls_;
+    }
+
     void setWriteHook(std::function<void()> hook) {
         write_hook_ = std::move(hook);
     }
@@ -441,6 +450,8 @@ class MockTransport : public slmp::ITransport {
     }
 
     bool connected_ = true;
+    mutable size_t connected_calls_ = 0U;
+    size_t connected_true_call_limit_ = static_cast<size_t>(-1);
     size_t connect_calls_ = 0;
     size_t close_calls_ = 0;
     std::deque<bool> connect_results_;
@@ -3747,6 +3758,7 @@ void testHighLevelNamedReadAndPoller() {
     slmp::highlevel::Poller poller;
     assert(poller.compile(addresses, slmp::PlcProfile::Unspecified) == slmp::Error::InvalidArgument);
     assert(poller.compile(addresses, slmp::highlevel::PlcProfile::IqR) == slmp::Error::Ok);
+    plc.setMonitoringTimer(0x4321U);
 
     random_payload = {0x78, 0x56, 0xFD, 0xFF, 0x00, 0x00, 0x00, 0x00};
     appendLe32(random_payload, 0x40000000UL);
@@ -3763,6 +3775,48 @@ void testHighLevelNamedReadAndPoller() {
     assert(float_bits == 0x40000000UL);
     assert(!snapshot[3].value.bit);
     assert(!snapshot[4].value.bit);
+    const slmp::highlevel::NamedValue* poller_snapshot_storage = snapshot.data();
+    const char* poller_first_address_storage = snapshot[0].address.data();
+    const std::vector<uint8_t> first_poller_request = transport.lastWrite();
+    assert(readLe16(first_poller_request.data() + 13U) == 0x4321U);
+
+    random_payload = {0x9A, 0x78, 0xFC, 0xFF, 0x00, 0x00, 0x00, 0x00};
+    appendLe32(random_payload, 0x40400000UL);
+    std::vector<uint8_t> random_request_third = makeGenericRequest(0x0403, 0x0002);
+    random_request_third[2] = 0x02;
+    transport.queueResponse(makeResponse(random_request_third, 0x0000, random_payload));
+    plc.setMonitoringTimer(0x1234U);
+    assert(poller.readOnce(plc, snapshot) == slmp::Error::Ok);
+    assert(snapshot.data() == poller_snapshot_storage);
+    assert(snapshot[0].address.data() == poller_first_address_storage);
+    const std::vector<uint8_t> second_poller_request = transport.lastWrite();
+    assert(readLe16(second_poller_request.data() + 13U) == 0x1234U);
+    assert(std::vector<uint8_t>(first_poller_request.begin() + 19, first_poller_request.end()) ==
+           std::vector<uint8_t>(second_poller_request.begin() + 19, second_poller_request.end()));
+
+    MockTransport other_transport;
+    uint8_t other_tx_buffer[256] = {};
+    uint8_t other_rx_buffer[256] = {};
+    slmp::SlmpClient other(
+        other_transport,
+        slmp::PlcProfile::IqR,
+        slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U},
+        other_tx_buffer,
+        sizeof(other_tx_buffer),
+        other_rx_buffer,
+        sizeof(other_rx_buffer));
+    assert(poller.readOnce(other, snapshot) == slmp::Error::InvalidArgument);
+    assert(other_transport.writeHistory().empty());
+
+    slmp::highlevel::ReadPlan forged_plan;
+    assert(slmp::highlevel::compileReadPlan(
+               {"D0:U"}, slmp::PlcProfile::IqR, forged_plan) == slmp::Error::Ok);
+    forged_plan.word_devices.push_back(
+        slmp::DeviceAddress{slmp::PlcProfile::IqR, slmp::DeviceCode::G, 0U});
+    slmp::highlevel::Poller forged_poller(forged_plan);
+    const size_t writes_before_forged_plan = transport.writeHistory().size();
+    assert(forged_poller.readOnce(plc, snapshot) == slmp::Error::InvalidArgument);
+    assert(transport.writeHistory().size() == writes_before_forged_plan);
 }
 
 void testHighLevelDeviceRangeCatalog() {
@@ -5776,6 +5830,51 @@ void testCompleteFrameCapacityPreflightBoundaries() {
     }
 }
 
+void testAsyncPreflightHasSingleCommitBoundary() {
+    const slmp::TargetAddress target{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
+    const slmp::DeviceAddress d100 =
+        slmp::dev::D(slmp::PlcProfile::IqR, slmp::dev::dec(100));
+    const slmp::DeviceAddress d101 =
+        slmp::dev::D(slmp::PlcProfile::IqR, slmp::dev::dec(101));
+    const uint16_t value = 0x1234U;
+
+    // Admission is queried once. After it succeeds, payload/header publication is
+    // one commit path and cannot fail because a second connected() query changed.
+    {
+        MockTransport transport;
+        transport.setConnectedTrueCallLimit(1U);
+        uint8_t tx_buffer[64] = {};
+        uint8_t rx_buffer[64] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target,
+                             tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        assert(plc.beginWriteWords(d100, &value, 1U, 100U) == slmp::Error::Ok);
+        assert(transport.connectedCalls() == 1U);
+        assert(plc.lastRequestFrameLength() > 0U);
+        plc.close();
+    }
+
+    // A genuine preflight failure still occurs before any byte of the previously
+    // published diagnostic request is overwritten.
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[64] = {};
+        uint8_t rx_buffer[64] = {};
+        slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, target,
+                             tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        assert(plc.beginWriteWords(d100, &value, 1U, 100U) == slmp::Error::Ok);
+        const std::vector<uint8_t> previous(
+            plc.lastRequestFrame(), plc.lastRequestFrame() + plc.lastRequestFrameLength());
+        plc.close();
+        assert(plc.connect("mock", 1U));
+        transport.setConnectedTrueCallLimit(transport.connectedCalls());
+        assert(plc.beginWriteWords(d101, &value, 1U, 101U) == slmp::Error::NotConnected);
+        assert(plc.lastRequestFrameLength() == previous.size());
+        assert(std::vector<uint8_t>(plc.lastRequestFrame(),
+                                    plc.lastRequestFrame() + plc.lastRequestFrameLength()) == previous);
+        assert(transport.writeHistory().empty());
+    }
+}
+
 void testCooperativeSynchronousWaitContract() {
     const slmp::TargetAddress target{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
     const slmp::DeviceAddress device =
@@ -6749,6 +6848,7 @@ int main() {
     testTargetAndMonitoringTimerHeaders();
     testIpv4OnlyEndpointContract();
     testCompleteFrameCapacityPreflightBoundaries();
+    testAsyncPreflightHasSingleCommitBoundary();
     testCooperativeSynchronousWaitContract();
     testBusyAdmissionAndInstanceIndependence();
     testLongTimerStateProjectionDoesNotOverwriteResponse();
