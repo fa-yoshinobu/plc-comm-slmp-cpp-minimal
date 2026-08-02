@@ -32,6 +32,9 @@ pio run -e esp32-devkitc-polling-reconnect -t upload --project-option "build_fla
 
 For W6300-EVB-Pico2, the reconnect example uses wired Ethernet and defaults to
 static IP `192.168.250.201/24`, PLC `192.168.250.100:1035`, and `D100:U`.
+Its PlatformIO environment excludes the Arduino-Pico `lwIP_ESPHost` backend;
+that unrelated backend requires an ESPHost data-ready pin that this W6300 board
+does not define.
 Override the network settings with build flags when needed:
 
 ```bash

@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Samples: Made module-buffer, single/named write, monitor/Clear Error, and remote-password examples preserve or explicitly reconcile state and report outcome-unknown restoration or re-lock results.
+- CI: Added C++17 documentation-fence checks and made the maintained W6300 environment exclude the incompatible `lwIP_ESPHost` backend while participating in the PlatformIO sample build gate.
 - Release: Aligned artifact roles so the registry package contains consumer runtime, native API metadata, license, README, and ecosystem-native examples where applicable while excluding repository tests and maintainer tooling; the GitHub source archive retains tracked non-hardware validation and maintainer inputs.
 ### BREAKING
 

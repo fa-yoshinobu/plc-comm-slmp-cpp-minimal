@@ -72,4 +72,16 @@ inline void delay(uint32_t milliseconds) {
     arduino_test::last_delay_ms = milliseconds;
 }
 
+class SerialStub {
+  public:
+    void begin(unsigned long) {}
+
+    template <typename... Args>
+    int printf(const char*, Args...) { return 0; }
+
+    void println(const char*) {}
+};
+
+inline SerialStub Serial;
+
 #endif

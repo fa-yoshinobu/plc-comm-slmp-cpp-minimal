@@ -137,21 +137,57 @@ facade is for normal device strings such as `D100:U`; use the low-level
 The selected PLC profile and the actual PLC configuration still decide whether
 the route is accepted.
 
-```cpp
-uint16_t moduleWords[4] = {};
-slmp::Error err = plc.readWordsModuleBuf(3, false, 100, 4, moduleWords, 4);
+Module-buffer writes change configured module state. Run this example only on a
+controlled test PLC and a buffer range that the module documentation identifies
+as safe to modify. Save the original words first. If a write or restoration
+returns `OutcomeUnknown`, do not resend it automatically; reconnect, inspect the
+module state, and reconcile it under an explicit test policy.
 
-const uint16_t moduleWrite[] = {1, 2, 3, 4};
-err = plc.writeWordsModuleBuf(3, false, 100, moduleWrite, 4);
+```cpp
+uint16_t originalModuleWords[4] = {};
+const slmp::Error moduleReadErr =
+    plc.readWordsModuleBuf(3, false, 100, 4, originalModuleWords, 4);
+if (moduleReadErr == slmp::Error::Ok) {
+    const uint16_t moduleWrite[] = {1, 2, 3, 4};
+    const slmp::Error moduleWriteErr =
+        plc.writeWordsModuleBuf(3, false, 100, moduleWrite, 4);
+    if (moduleWriteErr == slmp::Error::Ok) {
+        const slmp::Error restoreErr =
+            plc.writeWordsModuleBuf(3, false, 100, originalModuleWords, 4);
+        if (restoreErr == slmp::Error::OutcomeUnknown) {
+            // The restore may have taken effect. Inspect and reconcile the buffer manually.
+        } else if (restoreErr != slmp::Error::Ok) {
+            // Restoration failed. Inspect and reconcile the buffer manually.
+        }
+    } else if (moduleWriteErr == slmp::Error::OutcomeUnknown) {
+        // The test values may be present. Inspect state; do not retry or restore blindly.
+    } else {
+        // Report the confirmed write failure.
+    }
+} else {
+    // Report the original-value read failure; no write was attempted.
+}
 
 uint16_t extendUnitWords[2] = {};
-err = plc.readExtendUnitWords(0, 2, slmp::module_io::MultipleCpu1, extendUnitWords, 2);
+const slmp::Error extendReadErr =
+    plc.readExtendUnitWords(0, 2, slmp::module_io::MultipleCpu1, extendUnitWords, 2);
+if (extendReadErr != slmp::Error::Ok) {
+    // Report the read failure.
+}
 
 uint16_t linkWords[1] = {};
-err = plc.readWordsLinkDirect(2, slmp::DeviceCode::SW, 0x10, 1, linkWords, 1);
+const slmp::Error linkWordReadErr =
+    plc.readWordsLinkDirect(2, slmp::DeviceCode::SW, 0x10, 1, linkWords, 1);
+if (linkWordReadErr != slmp::Error::Ok) {
+    // Report the read failure.
+}
 
 bool linkBits[16] = {};
-err = plc.readBitsLinkDirect(1, slmp::DeviceCode::X, 0x10, 16, linkBits, 16);
+const slmp::Error linkBitReadErr =
+    plc.readBitsLinkDirect(1, slmp::DeviceCode::X, 0x10, 16, linkBits, 16);
+if (linkBitReadErr != slmp::Error::Ok) {
+    // Report the read failure.
+}
 ```
 
 For extended random access, build `slmp::ExtDeviceSpec` entries:
@@ -162,7 +198,11 @@ const slmp::ExtDeviceSpec wordDevices[] = {
     slmp::ExtDeviceSpec::linkDirect(2, slmp::DeviceCode::SW, 0x10),
 };
 uint16_t values[2] = {};
-err = plc.readRandomExt(wordDevices, 2, values, 2, nullptr, 0, nullptr, 0);
+const slmp::Error randomExtReadErr =
+    plc.readRandomExt(wordDevices, 2, values, 2, nullptr, 0, nullptr, 0);
+if (randomExtReadErr != slmp::Error::Ok) {
+    // Report the read failure.
+}
 ```
 
 Extended random writes reject duplicate or overlapping destinations within one
@@ -178,19 +218,45 @@ sends one cycle request and returns the PLC error. The combined expected count
 must be nonzero and cannot exceed the selected profile's monitor-registration
 limit.
 
+Monitor registration and Clear Error change PLC state. Run them only on a
+controlled test PLC. Clear Error clears the current PLC error indication, so
+record the diagnostic state first and check its result explicitly. An
+`OutcomeUnknown` result requires manual state inspection and must not be retried
+automatically.
+
 ```cpp
 const slmp::DeviceAddress words[] = {slmp::dev::D(kProfile, slmp::dev::dec(120))};
 const slmp::DeviceAddress dwords[] = {slmp::dev::D(kProfile, slmp::dev::dec(200))};
-err = plc.registerMonitorDevices(words, 1, dwords, 1);
-uint16_t wordValues[1] = {};
-uint32_t dwordValues[1] = {};
-err = plc.runMonitorCycle(wordValues, 1, 1, dwordValues, 1, 1);
+const slmp::Error registerErr = plc.registerMonitorDevices(words, 1, dwords, 1);
+if (registerErr == slmp::Error::Ok) {
+    uint16_t wordValues[1] = {};
+    uint32_t dwordValues[1] = {};
+    const slmp::Error cycleErr =
+        plc.runMonitorCycle(wordValues, 1, 1, dwordValues, 1, 1);
+    if (cycleErr != slmp::Error::Ok) {
+        // Report the monitor-cycle failure before issuing another command.
+    }
+} else {
+    // Report registration failure. Do not run a cycle for an unconfirmed registration.
+}
 
 const uint8_t testData[] = {'A', '1', 'B', '2', 'C', '3', 'D', '4'};
 uint8_t echo[sizeof(testData)] = {};
 size_t echoLength = 0;
-err = plc.selfTestLoopback(testData, sizeof(testData), echo, sizeof(echo), echoLength);
-err = plc.clearError();
+const slmp::Error selfTestErr =
+    plc.selfTestLoopback(testData, sizeof(testData), echo, sizeof(echo), echoLength);
+if (selfTestErr != slmp::Error::Ok) {
+    // Report the self-test failure before issuing another command.
+}
+
+// Opt in only after recording the PLC error state on a controlled test PLC.
+const bool clearErrorApproved = false;
+if (clearErrorApproved) {
+    const slmp::Error clearErr = plc.clearError();
+    if (clearErr != slmp::Error::Ok) {
+        // Surface the result. OutcomeUnknown requires manual state reconciliation.
+    }
+}
 ```
 
 Self-test accepts only 1–960 ASCII `0-9/A-F` bytes and succeeds only when the
@@ -211,14 +277,30 @@ Profile guard bypass is not part of the normal public API. Profile evidence coll
 
 Remote password lock/unlock commands are available on the low-level `slmp::SlmpClient`.
 The C++ high-level facade does not automatically unlock or lock a remote password.
-If your PLC route uses remote password protection, unlock after connecting and lock before closing.
+Run this sequence only against a controlled test PLC whose password and recovery
+route are known. If your PLC route uses remote password protection, unlock after
+connecting and lock before closing.
+Always surface the re-lock result. If unlock or re-lock returns `OutcomeUnknown`,
+do not resend it automatically: reconnect through the approved route, inspect the
+PLC lock state, and reconcile it explicitly because access may remain unlocked.
 
 ```cpp
-slmp::Error err = plc.remotePasswordUnlock("secret");
-if (err == slmp::Error::Ok) {
+const slmp::Error unlockErr = plc.remotePasswordUnlock("secret");
+if (unlockErr == slmp::Error::Ok) {
     slmp::highlevel::Value value;
-    err = slmp::highlevel::readTyped(plc, "D100:U", value);
-    plc.remotePasswordLock("secret");
+    const slmp::Error readErr = slmp::highlevel::readTyped(plc, "D100:U", value);
+    if (readErr != slmp::Error::Ok) {
+        // Report the read failure, but still attempt to restore the lock state.
+    }
+
+    const slmp::Error lockErr = plc.remotePasswordLock("secret");
+    if (lockErr != slmp::Error::Ok) {
+        // Surface this result. OutcomeUnknown may mean access remains unlocked.
+    }
+} else if (unlockErr == slmp::Error::OutcomeUnknown) {
+    // The lock state is unknown. Inspect and reconcile it; do not retry blindly.
+} else {
+    // Report the confirmed unlock failure.
 }
 ```
 
@@ -392,7 +474,11 @@ void loop() {
 
 ## Write a single value
 
-`slmp::highlevel::writeTyped` writes one logical value. Use only test addresses while you are bringing up your PLC connection.
+`slmp::highlevel::writeTyped` writes one logical value. Run this only on a
+controlled test PLC and a reserved test address. The example saves the original
+value, attempts restoration after a confirmed write even if readback fails, and
+reports an unknown write or restoration outcome for manual reconciliation. It
+never retries or restores blindly after an outcome-unknown write.
 
 ```cpp
 #include <Arduino.h>
@@ -416,7 +502,7 @@ slmp::ArduinoClientTransport transport(
 uint8_t txBuffer[160] = {};
 uint8_t rxBuffer[160] = {};
 slmp::SlmpClient plc(transport, kProfile, slmp::TargetAddress{0x00, 0xFF, slmp::module_io::OwnStation, 0x00}, txBuffer, sizeof(txBuffer), rxBuffer, sizeof(rxBuffer));
-bool wroteOnce = false;
+bool writeAttempted = false;
 
 void setup() {
     Serial.begin(115200);
@@ -428,13 +514,37 @@ void setup() {
 }
 
 void loop() {
-    if (!wroteOnce) {
-        const slmp::Error err = slmp::highlevel::writeTyped(
-            plc,
-            "D9000:U",
-            slmp::highlevel::Value::u16Value(321U));
-        Serial.printf("write D9000: %s\n", slmp::errorString(err));
-        wroteOnce = (err == slmp::Error::Ok);
+    if (!writeAttempted) {
+        writeAttempted = true;
+        slmp::highlevel::Value original;
+        const slmp::Error originalReadErr =
+            slmp::highlevel::readTyped(plc, "D9000:U", original);
+        if (originalReadErr != slmp::Error::Ok) {
+            Serial.printf("original read failed: %s\n", slmp::errorString(originalReadErr));
+        } else {
+            const slmp::Error writeErr = slmp::highlevel::writeTyped(
+                plc,
+                "D9000:U",
+                slmp::highlevel::Value::u16Value(321U));
+            Serial.printf("write D9000: %s\n", slmp::errorString(writeErr));
+            if (writeErr == slmp::Error::Ok) {
+                slmp::highlevel::Value readback;
+                const slmp::Error readbackErr =
+                    slmp::highlevel::readTyped(plc, "D9000:U", readback);
+                const slmp::Error restoreErr =
+                    slmp::highlevel::writeTyped(plc, "D9000:U", original);
+                if (restoreErr == slmp::Error::OutcomeUnknown) {
+                    Serial.println("restore outcome unknown; inspect D9000 manually");
+                } else if (restoreErr != slmp::Error::Ok) {
+                    Serial.println("restore failed; inspect and reconcile D9000 manually");
+                }
+                if (readbackErr != slmp::Error::Ok) {
+                    Serial.printf("readback failed: %s\n", slmp::errorString(readbackErr));
+                }
+            } else if (writeErr == slmp::Error::OutcomeUnknown) {
+                Serial.println("write outcome unknown; do not retry or restore blindly");
+            }
+        }
     }
     delay(1000);
 }
@@ -453,6 +563,11 @@ read-modify-write are rejected.
 Executing a hand-built `ReadPlan` verifies that every entry appears in the
 corresponding word or DWord batch. A missing batch key is an error; the library
 does not invent a zero value for a device that was not read.
+
+The write portion below is for a controlled test PLC and reserved test devices
+only. It saves the original values and restores them after a confirmed write.
+If either state-changing request returns `OutcomeUnknown`, it stops without an
+automatic retry; reconnect and reconcile the affected devices manually.
 
 ```cpp
 #include <Arduino.h>
@@ -479,7 +594,7 @@ slmp::ArduinoClientTransport transport(
 uint8_t txBuffer[192] = {};
 uint8_t rxBuffer[192] = {};
 slmp::SlmpClient plc(transport, kProfile, slmp::TargetAddress{0x00, 0xFF, slmp::module_io::OwnStation, 0x00}, txBuffer, sizeof(txBuffer), rxBuffer, sizeof(rxBuffer));
-bool wroteOnce = false;
+bool writeAttempted = false;
 
 void setup() {
     Serial.begin(115200);
@@ -491,16 +606,39 @@ void setup() {
 }
 
 void loop() {
-    if (!wroteOnce) {
+    if (!writeAttempted) {
+        writeAttempted = true;
+        const std::vector<std::string> writeAddresses = {
+            "D9000:U", "D9002:S", "D9004:L", "D9008:F"
+        };
+        slmp::highlevel::Snapshot originalValues;
+        const slmp::Error originalReadErr =
+            slmp::highlevel::readNamed(plc, writeAddresses, originalValues);
+
         slmp::highlevel::Snapshot updates = {
             {"D9000:U", slmp::highlevel::Value::u16Value(100U)},
             {"D9002:S", slmp::highlevel::Value::s16Value(-10)},
             {"D9004:L", slmp::highlevel::Value::s32Value(-123456)},
             {"D9008:F", slmp::highlevel::Value::float32Value(12.5f)}
         };
-        const slmp::Error writeErr = slmp::highlevel::writeNamed(plc, updates);
-        Serial.printf("writeNamed: %s\n", slmp::errorString(writeErr));
-        wroteOnce = (writeErr == slmp::Error::Ok);
+        if (originalReadErr != slmp::Error::Ok) {
+            Serial.printf("original read failed: %s\n", slmp::errorString(originalReadErr));
+        } else {
+            const slmp::Error writeErr = slmp::highlevel::writeNamed(plc, updates);
+            Serial.printf("writeNamed: %s\n", slmp::errorString(writeErr));
+            if (writeErr == slmp::Error::Ok) {
+                const slmp::Error restoreErr =
+                    slmp::highlevel::writeNamed(plc, originalValues);
+                Serial.printf("restore: %s\n", slmp::errorString(restoreErr));
+                if (restoreErr == slmp::Error::OutcomeUnknown) {
+                    Serial.println("restore outcome unknown; inspect devices manually");
+                } else if (restoreErr != slmp::Error::Ok) {
+                    Serial.println("restore failed; inspect and reconcile devices manually");
+                }
+            } else if (writeErr == slmp::Error::OutcomeUnknown) {
+                Serial.println("write outcome unknown; do not retry or restore blindly");
+            }
+        }
     }
 
     const std::vector<std::string> addresses = {
