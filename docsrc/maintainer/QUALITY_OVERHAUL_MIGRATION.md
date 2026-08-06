@@ -14,8 +14,12 @@ Acceptance criteria: every supported complete-word device route has sync and non
 
 - [x] Implementation completed for Direct, module-buffer, and link-direct routes.
 - [x] Targeted route and API tests completed.
-- [ ] Full repository release gate completed.
+- [x] Full repository release gate completed.
 - [x] User, generated API, changelog, and migration sources updated.
+
+Release-gate evidence (2026-08-07): `release_check.bat --with-platformio` passed the host,
+socket-integration, documentation, source-package, registry-duplicate, and maintained ESP32
+PlatformIO build checks for candidate `5.0.0`.
 
 ## CPP-OH-001 — Required connection identity
 
