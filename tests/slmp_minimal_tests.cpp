@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <stdint.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -6453,6 +6454,197 @@ void testHighLevelBitInWordPreflightsBothRequests() {
     }
 }
 
+void testHighLevelAsyncBitInWordContract() {
+    const slmp::TargetAddress target{
+        0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
+
+    // The asynchronous helper always performs read then write, even when the
+    // selected bit already has the requested state.
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[64] = {};
+        uint8_t rx_buffer[64] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(
+            makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0x08U, 0x00U}));
+        transport.queueResponse(makeResponse(
+            makeGenericRequestWithSerial(1U, 0x1401U, 0x0002U), 0x0000U, {}));
+
+        slmp::highlevel::BitInWordWriteOperation operation;
+        assert(operation.begin(plc, "D100", 3, true, 100U) == slmp::Error::Ok);
+        for (int step = 0; step < 16 && operation.isBusy(); ++step) {
+            operation.update(100U);
+        }
+        assert(!operation.isBusy());
+        assert(operation.result() == slmp::Error::Ok);
+        assert(transport.writeHistory().size() == 2U);
+        assert(plc.trafficStats().request_count == 2U);
+    }
+
+    // Both requests share the deadline established at FIFO activation. If it
+    // expires after the read, the write frame is never sent.
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[64] = {};
+        uint8_t rx_buffer[64] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        assert(plc.setTimeoutMs(10U) == slmp::Error::Ok);
+        transport.queueResponse(makeResponse(
+            makeGenericRequest(0x0401U, 0x0002U), 0x0000U, {0x00U, 0x00U}));
+
+        slmp::highlevel::BitInWordWriteOperation operation;
+        assert(operation.begin(plc, "D100", 0, true, 100U) == slmp::Error::Ok);
+        operation.update(100U);
+        for (int step = 0; step < 8 && transport.writeHistory().size() < 1U; ++step) {
+            operation.update(109U);
+        }
+        for (int step = 0; step < 8 && operation.isBusy(); ++step) {
+            operation.update(109U);
+            if (transport.writeHistory().size() == 1U && plc.isBusy()) break;
+        }
+        assert(operation.isBusy());
+        assert(transport.writeHistory().size() == 1U);
+        operation.update(110U);
+        assert(!operation.isBusy());
+        assert(operation.result() == slmp::Error::Timeout);
+        assert(transport.writeHistory().size() == 1U);
+        assert(plc.trafficStats().request_count == 1U);
+    }
+
+    // Invalid input and a plan whose write frame cannot fit are rejected before
+    // transport admission.
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[27] = {};
+        uint8_t rx_buffer[64] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        slmp::highlevel::BitInWordWriteOperation operation;
+
+        assert(operation.begin(plc, "M100", 0, true, 100U) ==
+               slmp::Error::InvalidArgument);
+        assert(operation.begin(plc, "D100", 16, true, 100U) ==
+               slmp::Error::InvalidArgument);
+        assert(operation.begin(plc, "D100", 0, true, 100U) ==
+               slmp::Error::BufferTooSmall);
+        assert(!operation.isBusy());
+        assert(transport.writeHistory().empty());
+        assert(plc.trafficStats().request_count == 0U);
+    }
+}
+
+void testHighLevelBitInWordQualifiedRoutes() {
+    const slmp::TargetAddress target{
+        0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[128] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(
+            makeGenericRequest(0x0401U, 0x0082U), 0x0000U, {0x00U, 0x00U}));
+        transport.queueResponse(makeResponse(
+            makeGenericRequestWithSerial(1U, 0x1401U, 0x0082U), 0x0000U, {}));
+
+        assert(slmp::highlevel::writeBitInWordModuleBuf(
+                   plc, 1U, false, 100U, 3, true) == slmp::Error::Ok);
+        assert(transport.writeHistory().size() == 2U);
+        const auto& read = transport.writeHistory()[0U];
+        const auto& write = transport.writeHistory()[1U];
+        assert(readLe16(read.data() + 17U) == 0x0082U);
+        assert(readLe16(write.data() + 17U) == 0x0082U);
+        assert(write.size() == read.size() + 2U);
+        assert(std::equal(read.begin() + 19U, read.end(), write.begin() + 19U));
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[128] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(
+            makeGenericRequest(0x0401U, 0x0080U), 0x0000U, {0x02U, 0x00U}));
+        transport.queueResponse(makeResponse(
+            makeGenericRequestWithSerial(1U, 0x1401U, 0x0080U), 0x0000U, {}));
+
+        assert(slmp::highlevel::writeBitInWordLinkDirect(
+                   plc, 2U, slmp::DeviceCode::W, 10U, 1, true) == slmp::Error::Ok);
+        assert(transport.writeHistory().size() == 2U);
+        const auto& read = transport.writeHistory()[0U];
+        const auto& write = transport.writeHistory()[1U];
+        assert(readLe16(read.data() + 17U) == 0x0080U);
+        assert(readLe16(write.data() + 17U) == 0x0080U);
+        assert(write.size() == read.size() + 2U);
+        assert(std::equal(read.begin() + 19U, read.end(), write.begin() + 19U));
+        const size_t before = transport.writeHistory().size();
+        assert(slmp::highlevel::writeBitInWordLinkDirect(
+                   plc, 2U, slmp::DeviceCode::X, 10U, 1, true) ==
+               slmp::Error::InvalidArgument);
+        assert(transport.writeHistory().size() == before);
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[128] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(
+            makeGenericRequest(0x0401U, 0x0082U), 0x0000U, {0x08U, 0x00U}));
+        transport.queueResponse(makeResponse(
+            makeGenericRequestWithSerial(1U, 0x1401U, 0x0082U), 0x0000U, {}));
+        slmp::highlevel::BitInWordWriteOperation operation;
+        assert(operation.beginModuleBuf(plc, 1U, false, 100U, 3, true, 100U) ==
+               slmp::Error::Ok);
+        for (int step = 0; step < 16 && operation.isBusy(); ++step) {
+            operation.update(100U);
+        }
+        assert(operation.result() == slmp::Error::Ok);
+        assert(transport.writeHistory().size() == 2U);
+        const auto& read = transport.writeHistory()[0U];
+        const auto& write = transport.writeHistory()[1U];
+        assert(write.size() == read.size() + 2U);
+        assert(std::equal(read.begin() + 19U, read.end(), write.begin() + 19U));
+    }
+
+    {
+        MockTransport transport;
+        uint8_t tx_buffer[128] = {};
+        uint8_t rx_buffer[128] = {};
+        slmp::SlmpClient plc(
+            transport, slmp::PlcProfile::IqR, target,
+            tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+        transport.queueResponse(makeResponse(
+            makeGenericRequest(0x0401U, 0x0080U), 0x0000U, {0x00U, 0x00U}));
+        transport.queueResponse(makeResponse(
+            makeGenericRequestWithSerial(1U, 0x1401U, 0x0080U), 0x0000U, {}));
+        slmp::highlevel::BitInWordWriteOperation operation;
+        assert(operation.beginLinkDirect(
+                   plc, 2U, slmp::DeviceCode::W, 10U, 0, false, 100U) ==
+               slmp::Error::Ok);
+        for (int step = 0; step < 16 && operation.isBusy(); ++step) {
+            operation.update(100U);
+        }
+        assert(operation.result() == slmp::Error::Ok);
+        assert(transport.writeHistory().size() == 2U);
+        const auto& read = transport.writeHistory()[0U];
+        const auto& write = transport.writeHistory()[1U];
+        assert(write.size() == read.size() + 2U);
+        assert(std::equal(read.begin() + 19U, read.end(), write.begin() + 19U));
+    }
+}
+
 void testDirectWireSpanContract() {
     const slmp::TargetAddress target{
         0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U};
@@ -6889,6 +7081,8 @@ int main() {
     testUnspecifiedProfileDoesNotSend();
     testHighLevelNamedWriteUsesOneRequestOrRejects();
     testHighLevelBitInWordPreflightsBothRequests();
+    testHighLevelAsyncBitInWordContract();
+    testHighLevelBitInWordQualifiedRoutes();
     testCapabilityProfileGuards();
     testCpuOperationState();
     testClaudeReviewRegressions();

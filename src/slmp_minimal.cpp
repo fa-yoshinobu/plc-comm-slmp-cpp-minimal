@@ -1840,6 +1840,9 @@ SlmpClient::SlmpClient(
       active_timeout_ms_(0),
       request_deadline_started_(false),
       request_may_have_been_sent_(false),
+      compound_deadline_active_(false),
+      compound_started_ms_(0U),
+      compound_timeout_ms_(0U),
       maximum_success_response_data_length_(0U),
       async_ctx_{} {
     refreshRequestPayloadView();
@@ -2337,6 +2340,25 @@ Error SlmpClient::ensureBeginIdle() const {
     return isBusy() ? Error::Busy : Error::Ok;
 }
 
+Error SlmpClient::beginCompoundDeadline(uint32_t now_ms) {
+    if (isBusy() || compound_deadline_active_) return Error::Busy;
+    compound_deadline_active_ = true;
+    compound_started_ms_ = now_ms;
+    compound_timeout_ms_ = timeout_ms_;
+    setError(Error::Ok);
+    return Error::Ok;
+}
+
+Error SlmpClient::beginCompoundDeadlineNow() {
+    return beginCompoundDeadline(getTimeMs());
+}
+
+void SlmpClient::endCompoundDeadline() {
+    compound_deadline_active_ = false;
+    compound_started_ms_ = 0U;
+    compound_timeout_ms_ = 0U;
+}
+
 void SlmpClient::refreshRequestPayloadView() {
     tx_buffer_ = nullptr;
     tx_capacity_ = 0U;
@@ -2419,7 +2441,17 @@ void SlmpClient::update(uint32_t now_ms) {
     if (state_ == State::Sending) {
         if (!request_deadline_started_) {
             request_started_ms_ = now_ms;
-            active_timeout_ms_ = timeout_ms_;
+            if (compound_deadline_active_) {
+                const uint32_t elapsed_ms = now_ms - compound_started_ms_;
+                if (elapsed_ms >= compound_timeout_ms_) {
+                    setError(Error::Timeout);
+                    resetAsyncState();
+                    return;
+                }
+                active_timeout_ms_ = compound_timeout_ms_ - elapsed_ms;
+            } else {
+                active_timeout_ms_ = timeout_ms_;
+            }
             request_deadline_started_ = true;
         }
         const size_t remaining = last_request_length_ - bytes_transferred_;
@@ -3118,6 +3150,64 @@ Error SlmpClient::validateWordReadWriteAdmission(const DeviceAddress& device) {
     Error capacity_error = validateAsyncCapacity(spec_size + 2U, 2U);
     if (capacity_error == Error::Ok) {
         capacity_error = validateAsyncCapacity(spec_size + 4U, 0U);
+    }
+    return capacity_error;
+}
+
+Error SlmpClient::validateModuleBufWordReadWriteAdmission(
+    uint16_t slot, bool use_hg, uint32_t dev_no) {
+    Error guard_error = ensureProfileFeatureAllowed(
+        use_hg ? ProfileFeatureKey::HgCpuBuffer : ProfileFeatureKey::ExtModuleAccess);
+    if (guard_error != Error::Ok) return guard_error;
+    if (validateDirectWordAccessPoints(1U, plc_profile_, false) != Error::Ok ||
+        validateDirectWordAccessPoints(1U, plc_profile_, true) != Error::Ok ||
+        (use_hg && !isValidHgModuleSlot(slot)) ||
+        validateDeviceNumberWireSpan(dev_no, 1U, compatibility_mode_) != Error::Ok) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    const size_t spec_size =
+        (compatibility_mode_ == CompatibilityMode::Legacy) ? 11U : 13U;
+    Error capacity_error = validateAsyncCapacity(spec_size + 2U, 2U);
+    if (capacity_error == Error::Ok) {
+        capacity_error = validateAsyncCapacity(spec_size + 4U, 0U);
+    }
+    return capacity_error;
+}
+
+Error SlmpClient::validateLinkDirectWordReadWriteAdmission(
+    uint8_t j_net, DeviceCode code, uint32_t dev_no) {
+    (void)j_net;
+    Error guard_error = ensureProfileFeatureAllowed(ProfileFeatureKey::ExtLinkDirect);
+    if (guard_error != Error::Ok) return guard_error;
+    if (dev_no > 0xFFFFFFUL ||
+        validateDirectWordAccessPoints(1U, plc_profile_, false) != Error::Ok ||
+        validateDirectWordAccessPoints(1U, plc_profile_, true) != Error::Ok) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    if (!isLinkDirectDeviceCode(code)) {
+        setError(Error::UnsupportedDevice);
+        return last_error_;
+    }
+    if (isBitDeviceCode(code)) {
+        setError(Error::InvalidArgument);
+        return last_error_;
+    }
+    const DeviceAddress device{plc_profile_, code, dev_no};
+    Error validate_error = validateDirectWordReadDevice(
+        device, 1U, plc_profile_, CompatibilityMode::Legacy);
+    if (validate_error == Error::Ok) {
+        validate_error = validateDirectWordWriteDevice(
+            device, 1U, plc_profile_, CompatibilityMode::Legacy);
+    }
+    if (validate_error != Error::Ok) {
+        setError(validate_error);
+        return last_error_;
+    }
+    Error capacity_error = validateAsyncCapacity(13U, 2U);
+    if (capacity_error == Error::Ok) {
+        capacity_error = validateAsyncCapacity(15U, 0U);
     }
     return capacity_error;
 }

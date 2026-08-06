@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-08-07
+
 - Library: Every request builder now writes payload bytes directly at the final 3E/4E header offset in the caller-owned TX buffer; request start no longer shifts the complete payload with `memmove`.
 - Library: `highlevel::Poller` now retains one validated Random Read payload, compact result indexes, and reusable value storage. Each cycle copies the prepared payload once while retaining fresh serial, monitoring timer, timeout, lifecycle, response checks, and exact client/profile/frame/compatibility binding.
 - Tests: Added repeated Poller payload identity, dynamic monitoring-timer, and cross-client rejection coverage; the complete request-vector suite also verifies direct final-offset encoding.
@@ -31,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release: Aligned artifact roles so the registry package contains consumer runtime, native API metadata, license, README, and ecosystem-native examples where applicable while excluding repository tests and maintainer tooling; the GitHub source archive retains tracked non-hardware validation and maintainer inputs.
 ### BREAKING
 
+- Library: `writeBitInWord`, new `writeBitInWordModuleBuf` / `writeBitInWordLinkDirect`, and their asynchronous operation routes now cover every exposed Direct, U-qualified module-buffer, and J-qualified link-direct complete-word path. They prevalidate the immutable route, hold one uninterrupted local client turn, and use one absolute deadline for the mandatory read followed by write. The write is still sent when the bit is unchanged; the pair is not PLC-atomic, never retries, and a possibly transmitted unconfirmed write reports `OutcomeUnknown`.
 - Library: Device requests now reject a contiguous range that crosses the selected wire-format address ceiling before request construction. Legacy/Q-L device specifications are limited to `0xFFFFFF` and iQ-R specifications to `0xFFFFFFFF`; the check uses each route's actual device consumption, including packed bit-word access, ordinary and native DWords, long-current blocks, and packed bit blocks.
 - Library: High-level bit-in-word read-modify-write now preflights both the read and write requests, including route, wire span, write policy, and buffer capacity, before the initial read can reach transport.
 - Library: `ArduinoClientTransport` now requires an explicit non-blocking transmit policy in addition to the keepalive configurator. ESP32 uses one `MSG_DONTWAIT` socket send attempt; generic clients may use the readiness policy only when `availableForWrite()` reliably reports immediate capacity. There is no direct blocking `Client::write()` fallback.

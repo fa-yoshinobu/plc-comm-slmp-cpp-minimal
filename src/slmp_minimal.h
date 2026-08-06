@@ -1490,6 +1490,11 @@ class SlmpClient {
     friend struct detail::SlmpClientAccess;
 
     Error validateWordReadWriteAdmission(const DeviceAddress& device);
+    Error validateModuleBufWordReadWriteAdmission(uint16_t slot, bool use_hg, uint32_t dev_no);
+    Error validateLinkDirectWordReadWriteAdmission(uint8_t j_net, DeviceCode code, uint32_t dev_no);
+    Error beginCompoundDeadline(uint32_t now_ms);
+    Error beginCompoundDeadlineNow();
+    void endCompoundDeadline();
     Error readRandomPrepared(
         const uint8_t* payload,
         size_t payload_length,
@@ -1657,6 +1662,9 @@ class SlmpClient {
     uint32_t active_timeout_ms_;
     bool request_deadline_started_;
     bool request_may_have_been_sent_;
+    bool compound_deadline_active_;
+    uint32_t compound_started_ms_;
+    uint32_t compound_timeout_ms_;
     size_t maximum_success_response_data_length_;
     AsyncContext async_ctx_;
 };

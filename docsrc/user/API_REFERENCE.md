@@ -555,7 +555,7 @@ Update one bit inside a word device using read-modify-write.
 
 Example: D50.3.
 
-The helper first reads the source word, updates one bit in memory, and then writes the modified word back to the PLC. This explicit two-request helper is not atomic with PLC logic or other controllers and does not retry either request automatically. Both requests are fully admitted before the initial read, so a locally invalid write target or insufficient request capacity cannot cause a read-only partial operation.
+The helper first reads the source word, updates one bit in memory, and then writes the modified word back to the PLC. This explicit two-request helper is not atomic with PLC logic or other controllers and does not retry either request automatically. It always writes after a successful read, even when the selected bit was already equal to value. One local client turn and one absolute post-admission deadline cover both requests. Both requests are fully admitted before the initial read, so a locally invalid write target or insufficient request capacity cannot cause a read-only partial operation.
 
 client Connected low-level client instance. device Base word device string such as D50. bit_index Bit index within the word, 0..15. value Bit state to write. Error::Ok on success. The operation derives its PLC profile from client and returns Error::InvalidArgument when the client profile is unspecified.
 
@@ -567,6 +567,26 @@ client Connected low-level client instance. device Base word device string such 
 | `value` | Bit state to write. |
 
 Returns: Error::Ok on success.
+
+#### `writeBitInWordModuleBuf`
+
+```cpp
+Error slmp::highlevel::writeBitInWordModuleBuf(SlmpClient &client, uint16_t slot, bool use_hg, uint32_t dev_no, int bit_index, bool value)
+```
+
+Update one bit through an immutable U-qualified module-buffer word route.
+
+The operation has the same complete preflight, mandatory read/write, shared deadline, non-PLC-atomic, no-retry, and outcome-unknown contract as writeBitInWord.
+
+#### `writeBitInWordLinkDirect`
+
+```cpp
+Error slmp::highlevel::writeBitInWordLinkDirect(SlmpClient &client, uint8_t j_net, DeviceCode code, uint32_t dev_no, int bit_index, bool value)
+```
+
+Update one bit through an immutable J-qualified link-direct word route.
+
+The operation has the same complete preflight, mandatory read/write, shared deadline, non-PLC-atomic, no-retry, and outcome-unknown contract as writeBitInWord.
 
 #### `compileReadPlan`
 
@@ -1196,6 +1216,80 @@ bool slmp::ArduinoUdpTransport::currentDatagramBytesRemaining(size_t &bytes) con
 ```
 
 Report the unread bytes in the currently parsed UDP datagram.
+
+### Class `slmp::highlevel::BitInWordWriteOperation`
+
+Non-blocking two-request bit-in-word operation for the asynchronous client API.
+
+begin validates the complete read/write plan before starting the read. Repeated update calls drive the read and the following write under one absolute timeout. The write always occurs, even when the selected bit already has the requested value. cancel retires the client transport; cancellation after write transmission may have started is reported through the client's normal outcome-unknown status.
+
+#### Member Functions
+
+#### `BitInWordWriteOperation`
+
+```cpp
+slmp::highlevel::BitInWordWriteOperation::BitInWordWriteOperation()=default
+```
+
+#### `~BitInWordWriteOperation`
+
+```cpp
+slmp::highlevel::BitInWordWriteOperation::~BitInWordWriteOperation()
+```
+
+#### `BitInWordWriteOperation`
+
+```cpp
+slmp::highlevel::BitInWordWriteOperation::BitInWordWriteOperation(const BitInWordWriteOperation &)=delete
+```
+
+#### `operator=`
+
+```cpp
+BitInWordWriteOperation & slmp::highlevel::BitInWordWriteOperation::operator=(const BitInWordWriteOperation &)=delete
+```
+
+#### `begin`
+
+```cpp
+Error slmp::highlevel::BitInWordWriteOperation::begin(SlmpClient &client, const char *device, int bit_index, bool value, uint32_t now_ms)
+```
+
+#### `beginModuleBuf`
+
+```cpp
+Error slmp::highlevel::BitInWordWriteOperation::beginModuleBuf(SlmpClient &client, uint16_t slot, bool use_hg, uint32_t dev_no, int bit_index, bool value, uint32_t now_ms)
+```
+
+#### `beginLinkDirect`
+
+```cpp
+Error slmp::highlevel::BitInWordWriteOperation::beginLinkDirect(SlmpClient &client, uint8_t j_net, DeviceCode code, uint32_t dev_no, int bit_index, bool value, uint32_t now_ms)
+```
+
+#### `update`
+
+```cpp
+void slmp::highlevel::BitInWordWriteOperation::update(uint32_t now_ms)
+```
+
+#### `cancel`
+
+```cpp
+void slmp::highlevel::BitInWordWriteOperation::cancel()
+```
+
+#### `isBusy`
+
+```cpp
+bool slmp::highlevel::BitInWordWriteOperation::isBusy() const
+```
+
+#### `result`
+
+```cpp
+Error slmp::highlevel::BitInWordWriteOperation::result() const
+```
 
 ### Class `slmp::highlevel::Poller`
 

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(slmp_connect_cpp_minimal VERSION 4.0.1 LANGUAGES CXX)
+project(slmp_connect_cpp_minimal VERSION 5.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

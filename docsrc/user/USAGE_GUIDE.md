@@ -868,11 +868,15 @@ All low-level request methods and named operations are single-request APIs and
 never aggregate or split work. An application that intentionally issues
 multiple requests owns their order, coherence, errors, and any
 `OutcomeUnknown` result. `writeBitInWord` explicitly performs a read followed
-by a write. Address-form `writeTyped` uses that same two-request behavior when
+by a write for a direct word. `writeBitInWordModuleBuf` and
+`writeBitInWordLinkDirect` provide the same contract for immutable U-qualified
+module-buffer and J-qualified link-direct word routes. Address-form `writeTyped` uses that same two-request behavior when
 its address contains `.bit`; its other address forms remain single-request.
-Both bit-in-word entry points are non-atomic with respect to PLC logic or
-another controller, never retry automatically, and never split a
-caller-supplied write collection.
+Every bit-in-word entry prevalidates both requests, owns one local client turn,
+and uses one absolute deadline after admission. A successful read is always
+followed by its write, even when the bit is unchanged. The pair is non-atomic
+with respect to PLC logic or another controller, never retries automatically,
+and a possibly transmitted unconfirmed write returns `OutcomeUnknown`.
 
 ## Traffic statistics
 

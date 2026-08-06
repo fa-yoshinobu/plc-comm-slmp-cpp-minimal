@@ -21,6 +21,28 @@ struct SlmpClientAccess {
         return client.validateWordReadWriteAdmission(device);
     }
 
+    static Error validateModuleBufWordReadWriteAdmission(
+        SlmpClient& client, uint16_t slot, bool use_hg, uint32_t dev_no) {
+        return client.validateModuleBufWordReadWriteAdmission(slot, use_hg, dev_no);
+    }
+
+    static Error validateLinkDirectWordReadWriteAdmission(
+        SlmpClient& client, uint8_t j_net, DeviceCode code, uint32_t dev_no) {
+        return client.validateLinkDirectWordReadWriteAdmission(j_net, code, dev_no);
+    }
+
+    static Error beginCompoundDeadline(SlmpClient& client, uint32_t now_ms) {
+        return client.beginCompoundDeadline(now_ms);
+    }
+
+    static Error beginCompoundDeadlineNow(SlmpClient& client) {
+        return client.beginCompoundDeadlineNow();
+    }
+
+    static void endCompoundDeadline(SlmpClient& client) {
+        client.endCompoundDeadline();
+    }
+
     static Error readRandomPrepared(
         SlmpClient& client,
         const uint8_t* payload,
@@ -1801,6 +1823,161 @@ Error writeBitInWord(SlmpClient& client, const char* device, int bit_index, bool
     return writeBitInWordImpl(client, &family, device, bit_index, value);
 }
 
+BitInWordWriteOperation::~BitInWordWriteOperation() {
+    if (isBusy()) cancel();
+}
+
+Error BitInWordWriteOperation::begin(
+    SlmpClient& client,
+    const char* device,
+    int bit_index,
+    bool value,
+    uint32_t now_ms) {
+    if (isBusy() || client.isBusy()) return Error::Busy;
+    if (device == nullptr || bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
+    PlcProfile family = PlcProfile::Unspecified;
+    Error error = clientPlcProfile(client, family);
+    if (error != Error::Ok) return error;
+    const DeviceMeta* meta = nullptr;
+    DeviceAddress parsed{PlcProfile::Unspecified, DeviceCode::D, 0U};
+    error = parseDeviceOnly(device, parsed, &meta, &family);
+    if (error != Error::Ok || isBitDeviceCode(meta->code)) return Error::InvalidArgument;
+    error = detail::SlmpClientAccess::validateWordReadWriteAdmission(client, parsed);
+    if (error != Error::Ok) return error;
+    device_ = parsed;
+    return start(client, Route::Direct, bit_index, value, now_ms);
+}
+
+Error BitInWordWriteOperation::beginModuleBuf(
+    SlmpClient& client,
+    uint16_t slot,
+    bool use_hg,
+    uint32_t dev_no,
+    int bit_index,
+    bool value,
+    uint32_t now_ms) {
+    if (isBusy() || client.isBusy()) return Error::Busy;
+    if (bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
+    const Error error = detail::SlmpClientAccess::validateModuleBufWordReadWriteAdmission(
+        client, slot, use_hg, dev_no);
+    if (error != Error::Ok) return error;
+    slot_ = slot;
+    use_hg_ = use_hg;
+    route_device_no_ = dev_no;
+    return start(client, Route::ModuleBuf, bit_index, value, now_ms);
+}
+
+Error BitInWordWriteOperation::beginLinkDirect(
+    SlmpClient& client,
+    uint8_t j_net,
+    DeviceCode code,
+    uint32_t dev_no,
+    int bit_index,
+    bool value,
+    uint32_t now_ms) {
+    if (isBusy() || client.isBusy()) return Error::Busy;
+    if (bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
+    const Error error = detail::SlmpClientAccess::validateLinkDirectWordReadWriteAdmission(
+        client, j_net, code, dev_no);
+    if (error != Error::Ok) return error;
+    j_net_ = j_net;
+    device_ = DeviceAddress{client.plcProfile(), code, dev_no};
+    route_device_no_ = dev_no;
+    return start(client, Route::LinkDirect, bit_index, value, now_ms);
+}
+
+Error BitInWordWriteOperation::start(
+    SlmpClient& client,
+    Route route,
+    int bit_index,
+    bool value,
+    uint32_t now_ms) {
+    Error error = detail::SlmpClientAccess::beginCompoundDeadline(client, now_ms);
+    if (error != Error::Ok) return error;
+    client_ = &client;
+    route_ = route;
+    word_ = 0U;
+    bit_index_ = bit_index;
+    value_ = value;
+    result_ = Error::Busy;
+    switch (route_) {
+        case Route::Direct:
+            error = client.beginReadWords(device_, 1U, &word_, 1U, now_ms);
+            break;
+        case Route::ModuleBuf:
+            error = client.beginReadWordsModuleBuf(
+                slot_, use_hg_, route_device_no_, 1U, &word_, 1U, now_ms);
+            break;
+        case Route::LinkDirect:
+            error = client.beginReadWordsLinkDirect(
+                j_net_, device_.code(), route_device_no_, 1U, &word_, 1U, now_ms);
+            break;
+    }
+    if (error != Error::Ok) {
+        finish(error);
+        return error;
+    }
+    state_ = State::Reading;
+    return Error::Ok;
+}
+
+void BitInWordWriteOperation::update(uint32_t now_ms) {
+    if (!isBusy() || client_ == nullptr) return;
+    client_->update(now_ms);
+    if (client_->isBusy()) return;
+    const Error request_result = client_->lastError();
+    if (request_result != Error::Ok) {
+        finish(request_result);
+        return;
+    }
+    if (state_ == State::Reading) {
+        const uint16_t mask = static_cast<uint16_t>(1U << bit_index_);
+        word_ = value_ ? static_cast<uint16_t>(word_ | mask)
+                       : static_cast<uint16_t>(word_ & static_cast<uint16_t>(~mask));
+        Error error = Error::InvalidArgument;
+        switch (route_) {
+            case Route::Direct:
+                error = client_->beginWriteWords(device_, &word_, 1U, now_ms);
+                break;
+            case Route::ModuleBuf:
+                error = client_->beginWriteWordsModuleBuf(
+                    slot_, use_hg_, route_device_no_, &word_, 1U, now_ms);
+                break;
+            case Route::LinkDirect:
+                error = client_->beginWriteWordsLinkDirect(
+                    j_net_, device_.code(), route_device_no_, &word_, 1U, now_ms);
+                break;
+        }
+        if (error != Error::Ok) {
+            finish(error);
+            return;
+        }
+        state_ = State::Writing;
+        return;
+    }
+    finish(Error::Ok);
+}
+
+void BitInWordWriteOperation::cancel() {
+    if (!isBusy() || client_ == nullptr) return;
+    client_->close();
+    finish(client_->lastError());
+}
+
+bool BitInWordWriteOperation::isBusy() const {
+    return state_ == State::Reading || state_ == State::Writing;
+}
+
+Error BitInWordWriteOperation::result() const {
+    return isBusy() ? Error::Busy : result_;
+}
+
+void BitInWordWriteOperation::finish(Error result) {
+    if (client_ != nullptr) detail::SlmpClientAccess::endCompoundDeadline(*client_);
+    result_ = result;
+    state_ = State::Complete;
+}
+
 static Error writeBitInWordImpl(SlmpClient& client, const PlcProfile* family, const char* device, int bit_index, bool value) {
     if (device == nullptr || bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
     DeviceAddress base{PlcProfile::Unspecified, DeviceCode::D, 0U};
@@ -1810,13 +1987,69 @@ static Error writeBitInWordImpl(SlmpClient& client, const PlcProfile* family, co
     if (isBitDeviceCode(meta->code)) return Error::InvalidArgument;
     err = detail::SlmpClientAccess::validateWordReadWriteAdmission(client, base);
     if (err != Error::Ok) return err;
-
+    err = detail::SlmpClientAccess::beginCompoundDeadlineNow(client);
+    if (err != Error::Ok) return err;
     uint16_t word = 0U;
     err = client.readOneWord(base, word);
-    if (err != Error::Ok) return err;
-    if (value) word = static_cast<uint16_t>(word | (1U << bit_index));
-    else word = static_cast<uint16_t>(word & ~(1U << bit_index));
-    return client.writeOneWord(base, word);
+    if (err == Error::Ok) {
+        if (value) word = static_cast<uint16_t>(word | (1U << bit_index));
+        else word = static_cast<uint16_t>(word & ~(1U << bit_index));
+        err = client.writeOneWord(base, word);
+    }
+    detail::SlmpClientAccess::endCompoundDeadline(client);
+    return err;
+}
+
+Error writeBitInWordModuleBuf(
+    SlmpClient& client,
+    uint16_t slot,
+    bool use_hg,
+    uint32_t dev_no,
+    int bit_index,
+    bool value) {
+    if (client.isBusy()) return Error::Busy;
+    if (bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
+    Error error = detail::SlmpClientAccess::validateModuleBufWordReadWriteAdmission(
+        client, slot, use_hg, dev_no);
+    if (error != Error::Ok) return error;
+    error = detail::SlmpClientAccess::beginCompoundDeadlineNow(client);
+    if (error != Error::Ok) return error;
+    uint16_t word = 0U;
+    error = client.readWordsModuleBuf(slot, use_hg, dev_no, 1U, &word, 1U);
+    if (error == Error::Ok) {
+        const uint16_t mask = static_cast<uint16_t>(1U << bit_index);
+        word = value ? static_cast<uint16_t>(word | mask)
+                     : static_cast<uint16_t>(word & static_cast<uint16_t>(~mask));
+        error = client.writeWordsModuleBuf(slot, use_hg, dev_no, &word, 1U);
+    }
+    detail::SlmpClientAccess::endCompoundDeadline(client);
+    return error;
+}
+
+Error writeBitInWordLinkDirect(
+    SlmpClient& client,
+    uint8_t j_net,
+    DeviceCode code,
+    uint32_t dev_no,
+    int bit_index,
+    bool value) {
+    if (client.isBusy()) return Error::Busy;
+    if (bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
+    Error error = detail::SlmpClientAccess::validateLinkDirectWordReadWriteAdmission(
+        client, j_net, code, dev_no);
+    if (error != Error::Ok) return error;
+    error = detail::SlmpClientAccess::beginCompoundDeadlineNow(client);
+    if (error != Error::Ok) return error;
+    uint16_t word = 0U;
+    error = client.readWordsLinkDirect(j_net, code, dev_no, 1U, &word, 1U);
+    if (error == Error::Ok) {
+        const uint16_t mask = static_cast<uint16_t>(1U << bit_index);
+        word = value ? static_cast<uint16_t>(word | mask)
+                     : static_cast<uint16_t>(word & static_cast<uint16_t>(~mask));
+        error = client.writeWordsLinkDirect(j_net, code, dev_no, &word, 1U);
+    }
+    detail::SlmpClientAccess::endCompoundDeadline(client);
+    return error;
 }
 
 Error writeTyped(SlmpClient& client, const char* device, const char* dtype, const Value& value) {
@@ -1869,7 +2102,8 @@ static Error writeTypedImpl(SlmpClient& client, const PlcProfile* family, const 
     if (err != Error::Ok) return err;
     if (spec.bit_index >= 0) {
         if (value.type != ValueType::Bit) return Error::InvalidArgument;
-        return writeBitInWordImpl(client, family, trimAscii(address).substr(0, trimAscii(address).find('.')).c_str(), spec.bit_index, value.bit);
+        const std::string base_device = trimAscii(address).substr(0, trimAscii(address).find('.'));
+        return writeBitInWord(client, base_device.c_str(), spec.bit_index, value.bit);
     }
     if (spec.type != value.type) return Error::InvalidArgument;
     switch (resolveWriteRoute(spec)) {

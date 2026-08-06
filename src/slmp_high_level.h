@@ -547,9 +547,11 @@ Error writeTyped(SlmpClient& client, const char* address, const Value& value);
  * The helper first reads the source word, updates one bit in memory, and then
  * writes the modified word back to the PLC. This explicit two-request helper
  * is not atomic with PLC logic or other controllers and does not retry either
- * request automatically. Both requests are fully admitted before the initial
- * read, so a locally invalid write target or insufficient request capacity
- * cannot cause a read-only partial operation.
+ * request automatically. It always writes after a successful read, even when
+ * the selected bit was already equal to @p value. One local client turn and
+ * one absolute post-admission deadline cover both requests. Both requests are
+ * fully admitted before the initial read, so a locally invalid write target or
+ * insufficient request capacity cannot cause a read-only partial operation.
  *
  * @param client Connected low-level client instance.
  * @param device Base word device string such as `D50`.
@@ -561,6 +563,105 @@ Error writeTyped(SlmpClient& client, const char* address, const Value& value);
  * @ref Error::InvalidArgument when the client profile is unspecified.
  */
 Error writeBitInWord(SlmpClient& client, const char* device, int bit_index, bool value);
+
+/**
+ * @brief Update one bit through an immutable U-qualified module-buffer word route.
+ *
+ * The operation has the same complete preflight, mandatory read/write, shared
+ * deadline, non-PLC-atomic, no-retry, and outcome-unknown contract as
+ * @ref writeBitInWord.
+ */
+Error writeBitInWordModuleBuf(
+    SlmpClient& client,
+    uint16_t slot,
+    bool use_hg,
+    uint32_t dev_no,
+    int bit_index,
+    bool value);
+
+/**
+ * @brief Update one bit through an immutable J-qualified link-direct word route.
+ *
+ * The operation has the same complete preflight, mandatory read/write, shared
+ * deadline, non-PLC-atomic, no-retry, and outcome-unknown contract as
+ * @ref writeBitInWord.
+ */
+Error writeBitInWordLinkDirect(
+    SlmpClient& client,
+    uint8_t j_net,
+    DeviceCode code,
+    uint32_t dev_no,
+    int bit_index,
+    bool value);
+
+/**
+ * @brief Non-blocking two-request bit-in-word operation for the asynchronous client API.
+ *
+ * @ref begin validates the complete read/write plan before starting the read.
+ * Repeated @ref update calls drive the read and the following write under one
+ * absolute timeout. The write always occurs, even when the selected bit already
+ * has the requested value. @ref cancel retires the client transport; cancellation
+ * after write transmission may have started is reported through the client's
+ * normal outcome-unknown status.
+ */
+class BitInWordWriteOperation {
+  public:
+    BitInWordWriteOperation() = default;
+    ~BitInWordWriteOperation();
+    BitInWordWriteOperation(const BitInWordWriteOperation&) = delete;
+    BitInWordWriteOperation& operator=(const BitInWordWriteOperation&) = delete;
+
+    Error begin(
+        SlmpClient& client,
+        const char* device,
+        int bit_index,
+        bool value,
+        uint32_t now_ms);
+    Error beginModuleBuf(
+        SlmpClient& client,
+        uint16_t slot,
+        bool use_hg,
+        uint32_t dev_no,
+        int bit_index,
+        bool value,
+        uint32_t now_ms);
+    Error beginLinkDirect(
+        SlmpClient& client,
+        uint8_t j_net,
+        DeviceCode code,
+        uint32_t dev_no,
+        int bit_index,
+        bool value,
+        uint32_t now_ms);
+    void update(uint32_t now_ms);
+    void cancel();
+    bool isBusy() const;
+    Error result() const;
+
+  private:
+    enum class State : uint8_t { Idle, Reading, Writing, Complete };
+    enum class Route : uint8_t { Direct, ModuleBuf, LinkDirect };
+    Error start(
+        SlmpClient& client,
+        Route route,
+        int bit_index,
+        bool value,
+        uint32_t now_ms);
+    void finish(Error result);
+
+    SlmpClient* client_ = nullptr;
+    DeviceAddress device_{PlcProfile::Unspecified, DeviceCode::D, 0U};
+    Route route_ = Route::Direct;
+    uint16_t slot_ = 0U;
+    bool use_hg_ = false;
+    uint8_t j_net_ = 0U;
+    uint32_t route_device_no_ = 0U;
+    uint16_t word_ = 0U;
+    int bit_index_ = 0;
+    bool value_ = false;
+    State state_ = State::Idle;
+    Error result_ = Error::Ok;
+};
 
 /**
  * @brief Compile a reusable mixed read plan.

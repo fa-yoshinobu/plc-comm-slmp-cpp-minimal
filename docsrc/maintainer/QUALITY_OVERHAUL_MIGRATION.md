@@ -2,6 +2,21 @@
 
 This record preserves the approved target contract and verification state for the breaking quality overhaul. User documentation describes only the resulting supported behavior.
 
+## SLMP-BIT-RMW-20260807 — Complete-route bit-in-word contract
+
+Scope: direct, U-qualified module-buffer, and J-qualified link-direct complete-word routes; synchronous and non-blocking high-level APIs.
+
+Target contract: `writeBitInWord`, `writeBitInWordModuleBuf`, and `writeBitInWordLinkDirect` prevalidate their complete immutable route and both requests, own one local client turn, and use one absolute deadline after admission. A successful read always produces exactly one write even when unchanged. The pair is not PLC-atomic, never retries, and an unconfirmed possibly transmitted write is `OutcomeUnknown`. `BitInWordWriteOperation` exposes all three routes under the same contract.
+
+Compatibility impact: qualified complete-word routes no longer require callers to recreate the RMW sequence, and the compound timeout no longer restarts between read and write.
+
+Acceptance criteria: every supported complete-word device route has sync and non-blocking coverage; invalid routes send zero requests; valid routes preserve their exact qualification across one read and one write.
+
+- [x] Implementation completed for Direct, module-buffer, and link-direct routes.
+- [x] Targeted route and API tests completed.
+- [ ] Full repository release gate completed.
+- [x] User, generated API, changelog, and migration sources updated.
+
 ## CPP-OH-001 — Required connection identity
 
 Scope: `SlmpClient`, `TargetAddress`, connection setup, examples, and generated API documentation.

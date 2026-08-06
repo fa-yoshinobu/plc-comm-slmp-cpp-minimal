@@ -72,6 +72,8 @@ class ApiReferenceGeneratorTests(unittest.TestCase):
             "readTyped": 2,
             "writeTyped": 2,
             "writeBitInWord": 1,
+            "writeBitInWordModuleBuf": 1,
+            "writeBitInWordLinkDirect": 1,
             "compileReadPlan": 1,
             "readNamed": 2,
             "writeNamed": 1,
