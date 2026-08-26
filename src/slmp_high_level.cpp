@@ -69,8 +69,20 @@ namespace {
 
 static const uint32_t kMaxRuntimeRangeProbeCount = 1048576U;
 
-static size_t randomReadBatchLimit(CompatibilityMode mode) {
-    return (mode == CompatibilityMode::iQR) ? 96U : 192U;
+static bool randomReadBatchLimit(
+    PlcProfile profile,
+    CompatibilityMode mode,
+    size_t& out_limit
+) {
+    ProfileLimit limit;
+    if (!profileLimit(profile, ProfileLimitKey::RandomReadWord, limit)) return false;
+    // A manual non-canonical compatibility override still has its own wire
+    // category limit. Canonical operation uses the profile value unchanged.
+    const size_t compatibility_limit = mode == CompatibilityMode::iQR ? 96U : 192U;
+    out_limit = limit.max_points < compatibility_limit
+        ? limit.max_points
+        : compatibility_limit;
+    return true;
 }
 
 struct DeviceMeta {
@@ -639,7 +651,10 @@ static Error readRandomMaps(
     std::unordered_map<uint64_t, uint16_t>& word_values,
     std::unordered_map<uint64_t, uint32_t>& dword_values
 ) {
-    const size_t batch_limit = randomReadBatchLimit(client.compatibilityMode());
+    size_t batch_limit = 0U;
+    if (!randomReadBatchLimit(client.plcProfile(), client.compatibilityMode(), batch_limit)) {
+        return Error::InvalidArgument;
+    }
     if (word_devices.size() + dword_devices.size() == 0U ||
         word_devices.size() + dword_devices.size() > batch_limit) return Error::InvalidArgument;
 
@@ -1719,6 +1734,50 @@ Error normalizeAddress(const char* address, PlcProfile family, char* out, size_t
     return formatAddressSpecImpl(spec, &family, out, out_size);
 }
 
+Error readWordsSingleRequest(SlmpClient& client, const DeviceAddress& start, uint16_t points, uint16_t* values, size_t value_capacity) {
+    return client.readWords(start, points, values, value_capacity);
+}
+
+Error readWordsSingleRequest(SlmpClient& client, const char* start, uint16_t points, uint16_t* values, size_t value_capacity) {
+    const PlcProfile family = client.plcProfile();
+    DeviceAddress parsed{PlcProfile::Unspecified, DeviceCode::D, 0U};
+    const Error error = parseDeviceOnly(start, parsed, nullptr, &family);
+    return error == Error::Ok ? readWordsSingleRequest(client, parsed, points, values, value_capacity) : error;
+}
+
+Error writeWordsSingleRequest(SlmpClient& client, const DeviceAddress& start, const uint16_t* values, size_t count) {
+    return client.writeWords(start, values, count);
+}
+
+Error writeWordsSingleRequest(SlmpClient& client, const char* start, const uint16_t* values, size_t count) {
+    const PlcProfile family = client.plcProfile();
+    DeviceAddress parsed{PlcProfile::Unspecified, DeviceCode::D, 0U};
+    const Error error = parseDeviceOnly(start, parsed, nullptr, &family);
+    return error == Error::Ok ? writeWordsSingleRequest(client, parsed, values, count) : error;
+}
+
+Error readBitsSingleRequest(SlmpClient& client, const DeviceAddress& start, uint16_t points, bool* values, size_t value_capacity) {
+    return client.readBits(start, points, values, value_capacity);
+}
+
+Error readBitsSingleRequest(SlmpClient& client, const char* start, uint16_t points, bool* values, size_t value_capacity) {
+    const PlcProfile family = client.plcProfile();
+    DeviceAddress parsed{PlcProfile::Unspecified, DeviceCode::M, 0U};
+    const Error error = parseDeviceOnly(start, parsed, nullptr, &family);
+    return error == Error::Ok ? readBitsSingleRequest(client, parsed, points, values, value_capacity) : error;
+}
+
+Error writeBitsSingleRequest(SlmpClient& client, const DeviceAddress& start, const bool* values, size_t count) {
+    return client.writeBits(start, values, count);
+}
+
+Error writeBitsSingleRequest(SlmpClient& client, const char* start, const bool* values, size_t count) {
+    const PlcProfile family = client.plcProfile();
+    DeviceAddress parsed{PlcProfile::Unspecified, DeviceCode::M, 0U};
+    const Error error = parseDeviceOnly(start, parsed, nullptr, &family);
+    return error == Error::Ok ? writeBitsSingleRequest(client, parsed, values, count) : error;
+}
+
 Error readTyped(SlmpClient& client, const char* device, const char* dtype, Value& out) {
     if (client.isBusy()) return Error::Busy;
     PlcProfile family = PlcProfile::Unspecified;
@@ -2132,8 +2191,13 @@ static Error compileReadPlanImpl(const std::vector<std::string>& addresses, cons
     ReadPlan compiled;
     compiled.profile = *family;
     compiled.entries.reserve(addresses.size());
-    const CompatibilityMode canonical_mode = plcProfileDefaultsImpl(*family).compatibility_mode;
-    const size_t batch_limit = randomReadBatchLimit(canonical_mode);
+    size_t batch_limit = 0U;
+    if (!randomReadBatchLimit(
+            *family,
+            plcProfileDefaultsImpl(*family).compatibility_mode,
+            batch_limit)) {
+        return Error::InvalidArgument;
+    }
     const auto append_unique_device = [&compiled, batch_limit](
         std::vector<DeviceAddress>& devices,
         const DeviceAddress& device) -> Error {
@@ -2219,7 +2283,9 @@ static Error validatePreparedReadPlan(
     if (plan.profile != family || plan.entries.empty()) return Error::InvalidArgument;
     const CompatibilityMode mode = plcProfileDefaultsImpl(family).compatibility_mode;
     const size_t total_devices = plan.word_devices.size() + plan.dword_devices.size();
-    if (total_devices == 0U || total_devices > randomReadBatchLimit(mode) ||
+    size_t batch_limit = 0U;
+    if (!randomReadBatchLimit(family, mode, batch_limit) ||
+        total_devices == 0U || total_devices > batch_limit ||
         plan.word_devices.size() > 0xFFU || plan.dword_devices.size() > 0xFFU) {
         return Error::InvalidArgument;
     }

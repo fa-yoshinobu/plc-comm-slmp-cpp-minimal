@@ -102,6 +102,45 @@ Canonical PLC profile used by the core client for profile-specific guards.
 | `QnUQj71E71100 = 12` |  |
 | `QnUDVQj71E71100 = 13` |  |
 
+#### `ProfileLimitKey`
+
+Canonical key for one profile-specific SLMP request limit.
+
+| Value | Description |
+| --- | --- |
+| `DirectWordRead` |  |
+| `DirectWordWrite` |  |
+| `DirectBitRead` |  |
+| `DirectBitWrite` |  |
+| `RandomReadWord` |  |
+| `RandomWriteWord` |  |
+| `RandomWriteBit` |  |
+| `MonitorRegisterWord` |  |
+| `RandomReadWordExt` |  |
+| `RandomWriteWordExt` |  |
+| `RandomWriteBitExt` |  |
+| `MonitorRegisterWordExt` |  |
+
+#### Functions
+
+#### `profileLimit`
+
+```cpp
+bool slmp::profileLimit(PlcProfile profile, ProfileLimitKey key, ProfileLimit &out_limit) noexcept
+```
+
+Read one request limit from the canonical table used by validation.
+
+profile Canonical PLC profile. key Requested limit key. out_limit Receives the operational limit on success and is unchanged on failure. True when the profile/key pair has a canonical value. This synchronous metadata lookup performs no PLC communication.
+
+| Parameter | Description |
+| --- | --- |
+| `profile` | Canonical PLC profile. |
+| `key` | Requested limit key. |
+| `out_limit` | Receives the operational limit on success and is unchanged on failure. |
+
+Returns: True when the profile/key pair has a canonical value.
+
 ### API Group `SLMP_Devices`
 
 Device codes and addressing helpers.
@@ -452,6 +491,70 @@ address User-facing address string. family Explicit PLC profile used for string-
 | `out_size` | Destination buffer size in bytes. |
 
 Returns: Error::Ok on success.
+
+#### `readWordsSingleRequest`
+
+```cpp
+Error slmp::highlevel::readWordsSingleRequest(SlmpClient &client, const DeviceAddress &start, uint16_t points, uint16_t *values, size_t value_capacity)
+```
+
+Read one contiguous word range with exactly one SLMP request.
+
+#### `readWordsSingleRequest`
+
+```cpp
+Error slmp::highlevel::readWordsSingleRequest(SlmpClient &client, const char *start, uint16_t points, uint16_t *values, size_t value_capacity)
+```
+
+String-address overload of readWordsSingleRequest.
+
+#### `writeWordsSingleRequest`
+
+```cpp
+Error slmp::highlevel::writeWordsSingleRequest(SlmpClient &client, const DeviceAddress &start, const uint16_t *values, size_t count)
+```
+
+Write one contiguous word range with exactly one SLMP request.
+
+#### `writeWordsSingleRequest`
+
+```cpp
+Error slmp::highlevel::writeWordsSingleRequest(SlmpClient &client, const char *start, const uint16_t *values, size_t count)
+```
+
+String-address overload of writeWordsSingleRequest.
+
+#### `readBitsSingleRequest`
+
+```cpp
+Error slmp::highlevel::readBitsSingleRequest(SlmpClient &client, const DeviceAddress &start, uint16_t points, bool *values, size_t value_capacity)
+```
+
+Read one contiguous direct-bit range with exactly one SLMP request.
+
+#### `readBitsSingleRequest`
+
+```cpp
+Error slmp::highlevel::readBitsSingleRequest(SlmpClient &client, const char *start, uint16_t points, bool *values, size_t value_capacity)
+```
+
+String-address overload of readBitsSingleRequest.
+
+#### `writeBitsSingleRequest`
+
+```cpp
+Error slmp::highlevel::writeBitsSingleRequest(SlmpClient &client, const DeviceAddress &start, const bool *values, size_t count)
+```
+
+Write one contiguous direct-bit range with exactly one SLMP request.
+
+#### `writeBitsSingleRequest`
+
+```cpp
+Error slmp::highlevel::writeBitsSingleRequest(SlmpClient &client, const char *start, const bool *values, size_t count)
+```
+
+String-address overload of writeBitsSingleRequest.
 
 #### `readTyped`
 
@@ -3580,6 +3683,36 @@ uint8_t slmp::SlmpErrorInfo::raw[9] = {}
 ```
 
 Raw 9-byte error information block
+
+### Struct `slmp::ProfileLimit`
+
+Operational request limits for one PLC profile and limit key.
+
+#### Fields
+
+#### `max_points`
+
+```cpp
+size_t slmp::ProfileLimit::max_points = 0U
+```
+
+Maximum point count accepted by one request
+
+#### `weighted_max_points`
+
+```cpp
+size_t slmp::ProfileLimit::weighted_max_points = 0U
+```
+
+Weighted maximum when has_weighted_max_points is true
+
+#### `has_weighted_max_points`
+
+```cpp
+bool slmp::ProfileLimit::has_weighted_max_points = false
+```
+
+True only for commands with a second weighted limit
 
 ### Struct `slmp::ProfileFeatureErrorInfo`
 

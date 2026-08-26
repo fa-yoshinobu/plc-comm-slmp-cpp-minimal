@@ -445,6 +445,24 @@ Error formatAddressSpec(const AddressSpec& spec, PlcProfile family, char* out, s
  */
 Error normalizeAddress(const char* address, PlcProfile family, char* out, size_t out_size);
 
+/** @brief Read one contiguous word range with exactly one SLMP request. */
+Error readWordsSingleRequest(SlmpClient& client, const DeviceAddress& start, uint16_t points, uint16_t* values, size_t value_capacity);
+/** @brief String-address overload of readWordsSingleRequest. */
+Error readWordsSingleRequest(SlmpClient& client, const char* start, uint16_t points, uint16_t* values, size_t value_capacity);
+/** @brief Write one contiguous word range with exactly one SLMP request. */
+Error writeWordsSingleRequest(SlmpClient& client, const DeviceAddress& start, const uint16_t* values, size_t count);
+/** @brief String-address overload of writeWordsSingleRequest. */
+Error writeWordsSingleRequest(SlmpClient& client, const char* start, const uint16_t* values, size_t count);
+
+/** @brief Read one contiguous direct-bit range with exactly one SLMP request. */
+Error readBitsSingleRequest(SlmpClient& client, const DeviceAddress& start, uint16_t points, bool* values, size_t value_capacity);
+/** @brief String-address overload of readBitsSingleRequest. */
+Error readBitsSingleRequest(SlmpClient& client, const char* start, uint16_t points, bool* values, size_t value_capacity);
+/** @brief Write one contiguous direct-bit range with exactly one SLMP request. */
+Error writeBitsSingleRequest(SlmpClient& client, const DeviceAddress& start, const bool* values, size_t count);
+/** @brief String-address overload of writeBitsSingleRequest. */
+Error writeBitsSingleRequest(SlmpClient& client, const char* start, const bool* values, size_t count);
+
 /**
  * @brief Read one logical value by device string and explicit dtype.
  *

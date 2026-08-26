@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Library: Added typed `slmp::profileLimit`, `ProfileLimitKey`, and `ProfileLimit`, exposing operational point and weighted limits from the same canonical capability table used by request validation.
+- Library: Added canonical high-level `readWordsSingleRequest`, `writeWordsSingleRequest`, `readBitsSingleRequest`, and `writeBitsSingleRequest` helpers. Each delegates to one validated Direct command without splitting, fallback, or retry; low-level `SlmpClient` command APIs remain unchanged.
+
 ## [5.0.0] - 2026-08-07
 
 - Library: Every request builder now writes payload bytes directly at the final 3E/4E header offset in the caller-owned TX buffer; request start no longer shifts the complete payload with `memmove`.

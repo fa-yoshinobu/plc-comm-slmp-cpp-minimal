@@ -36,6 +36,26 @@ ceiling returns `InvalidArgument` before request construction or transport
 activity. This is only a wire-representability check: the library does not use
 a PLC profile's practical device-range catalog as a pre-send address guard.
 
+## Profile request limits
+
+Batch planners can read a profile's canonical request limit without creating a
+client or communicating with a PLC:
+
+```cpp
+slmp::ProfileLimit limit;
+if (slmp::profileLimit(
+        slmp::PlcProfile::QnUDV,
+        slmp::ProfileLimitKey::RandomReadWord,
+        limit)) {
+    // limit.max_points == 192
+}
+```
+
+`has_weighted_max_points` is true only for commands, such as random Word/DWord
+writes, that enforce `weighted_max_points` in addition to the point count. The
+function returns false and leaves `out_limit` unchanged when no canonical value
+exists; it does not invent a family fallback.
+
 ## Setup
 
 This complete TCP setup creates the transport, buffers, `slmp::SlmpClient`, and profile configuration.
@@ -872,6 +892,11 @@ by a write for a direct word. `writeBitInWordModuleBuf` and
 `writeBitInWordLinkDirect` provide the same contract for immutable U-qualified
 module-buffer and J-qualified link-direct word routes. Address-form `writeTyped` uses that same two-request behavior when
 its address contains `.bit`; its other address forms remain single-request.
+The canonical high-level contiguous helpers are `readWordsSingleRequest`,
+`writeWordsSingleRequest`, `readBitsSingleRequest`, and
+`writeBitsSingleRequest`. Each either sends exactly one Direct request or
+rejects before transport. The low-level `SlmpClient::readWords`, `writeWords`,
+`readBits`, and `writeBits` command APIs remain unchanged.
 Every bit-in-word entry prevalidates both requests, owns one local client turn,
 and uses one absolute deadline after admission. A successful read is always
 followed by its write, even when the bit is unchanged. The pair is non-atomic

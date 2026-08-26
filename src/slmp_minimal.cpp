@@ -189,21 +189,6 @@ inline bool profileDisablesBlockAccess(PlcProfile profile) {
     return false;
 }
 
-enum class ProfileLimitKey : uint8_t {
-    DirectWordRead,
-    DirectWordWrite,
-    DirectBitRead,
-    DirectBitWrite,
-    RandomReadWord,
-    RandomReadWordExt,
-    RandomWriteWord,
-    RandomWriteWordExt,
-    RandomWriteBit,
-    RandomWriteBitExt,
-    MonitorRegisterWord,
-    MonitorRegisterWordExt,
-};
-
 struct FeatureEntry {
     ProfileFeatureKey key;
     const char* state;
@@ -1795,6 +1780,18 @@ bool isBitDeviceCode(DeviceCode code) noexcept {
 
 bool isWordDeviceCode(DeviceCode code) noexcept {
     return deviceUnit(code) == DeviceUnit::Word;
+}
+
+bool profileLimit(PlcProfile profile, ProfileLimitKey key, ProfileLimit& out_limit) noexcept {
+    const LimitEntry* entry = findLimitEntry(profile, key);
+    if (entry == nullptr) return false;
+
+    ProfileLimit result;
+    result.max_points = entry->max;
+    result.weighted_max_points = entry->weighted_max;
+    result.has_weighted_max_points = entry->has_weighted_max;
+    out_limit = result;
+    return true;
 }
 
 SlmpClient::SlmpClient(

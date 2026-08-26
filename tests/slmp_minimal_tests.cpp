@@ -678,6 +678,31 @@ void testReadWordsAndFrames() {
     assert(std::string(hex) == "54 00 00 00");
 }
 
+void testHighLevelSingleRequestContiguousHelpers() {
+    MockTransport transport;
+    uint8_t tx_buffer[128] = {};
+    uint8_t rx_buffer[128] = {};
+    slmp::SlmpClient plc(transport, slmp::PlcProfile::IqR, slmp::TargetAddress{0x00U, 0xFFU, slmp::module_io::OwnStation, 0x00U}, tx_buffer, sizeof(tx_buffer), rx_buffer, sizeof(rx_buffer));
+    transport.queueResponse(makeResponse(makeGenericRequest(0x0401, 0x0002), 0x0000, {0x34, 0x12}));
+    transport.queueResponse(makeResponse(makeGenericRequestWithSerial(1, 0x1401, 0x0002), 0x0000, {}));
+    transport.queueResponse(makeResponse(makeGenericRequestWithSerial(2, 0x0401, 0x0003), 0x0000, {0x10}));
+    transport.queueResponse(makeResponse(makeGenericRequestWithSerial(3, 0x1401, 0x0003), 0x0000, {}));
+    uint16_t word = 0U;
+    assert(slmp::highlevel::readWordsSingleRequest(plc, "D100", 1U, &word, 1U) == slmp::Error::Ok);
+    assert(word == 0x1234U);
+    assert(slmp::highlevel::writeWordsSingleRequest(plc, "D100", &word, 1U) == slmp::Error::Ok);
+
+    bool bit = false;
+    assert(slmp::highlevel::readBitsSingleRequest(plc, "M0", 1U, &bit, 1U) == slmp::Error::Ok);
+    assert(bit);
+    assert(slmp::highlevel::writeBitsSingleRequest(plc, "M0", &bit, 1U) == slmp::Error::Ok);
+    assert(plc.trafficStats().request_count == 4U);
+
+    assert(slmp::highlevel::readBitsSingleRequest(plc, "D100", 1U, &bit, 1U) == slmp::Error::UnsupportedDevice);
+    assert(slmp::highlevel::writeBitsSingleRequest(plc, "M0", &bit, 7169U) == slmp::Error::InvalidArgument);
+    assert(plc.trafficStats().request_count == 4U);
+}
+
 std::vector<uint8_t> makeGenericRequestForTarget(
     uint16_t command,
     uint16_t subcommand,
@@ -4537,6 +4562,61 @@ void testHighLevelplcProfileDefaults() {
     }
 }
 
+void testPublicProfileLimitLookup() {
+    const slmp::ProfileLimitKey keys[] = {
+        slmp::ProfileLimitKey::DirectWordRead,
+        slmp::ProfileLimitKey::DirectWordWrite,
+        slmp::ProfileLimitKey::DirectBitRead,
+        slmp::ProfileLimitKey::DirectBitWrite,
+        slmp::ProfileLimitKey::RandomReadWord,
+        slmp::ProfileLimitKey::RandomWriteWord,
+        slmp::ProfileLimitKey::RandomWriteBit,
+        slmp::ProfileLimitKey::MonitorRegisterWord,
+        slmp::ProfileLimitKey::RandomReadWordExt,
+        slmp::ProfileLimitKey::RandomWriteWordExt,
+        slmp::ProfileLimitKey::RandomWriteBitExt,
+        slmp::ProfileLimitKey::MonitorRegisterWordExt,
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        slmp::ProfileLimit limit;
+        assert(slmp::profileLimit(slmp::PlcProfile::IqR, keys[i], limit));
+        assert(limit.max_points > 0U);
+    }
+
+    slmp::ProfileLimit iqr_read;
+    assert(slmp::profileLimit(
+        slmp::PlcProfile::IqR,
+        slmp::ProfileLimitKey::RandomReadWord,
+        iqr_read));
+    assert(iqr_read.max_points == 96U);
+    assert(!iqr_read.has_weighted_max_points);
+
+    slmp::ProfileLimit qnudv_read;
+    assert(slmp::profileLimit(
+        slmp::PlcProfile::QnUDV,
+        slmp::ProfileLimitKey::RandomReadWord,
+        qnudv_read));
+    assert(qnudv_read.max_points == 192U);
+
+    slmp::ProfileLimit iqr_write;
+    assert(slmp::profileLimit(
+        slmp::PlcProfile::IqR,
+        slmp::ProfileLimitKey::RandomWriteWord,
+        iqr_write));
+    assert(iqr_write.max_points == 80U);
+    assert(iqr_write.has_weighted_max_points);
+    assert(iqr_write.weighted_max_points == 960U);
+
+    slmp::ProfileLimit unchanged{7U, 11U, true};
+    assert(!slmp::profileLimit(
+        slmp::PlcProfile::Unspecified,
+        slmp::ProfileLimitKey::RandomReadWord,
+        unchanged));
+    assert(unchanged.max_points == 7U);
+    assert(unchanged.weighted_max_points == 11U);
+    assert(unchanged.has_weighted_max_points);
+}
+
 void testLabelAbbreviationContract() {
     static const uint16_t kRootAChars[] = {'R', 'o', 'o', 't', 'A'};
     static const uint16_t kRootBChars[] = {'R', 'o', 'o', 't', 'B'};
@@ -7022,6 +7102,7 @@ void testLongTimerWidePointArithmeticContract() {
 
 int main() {
     testReadWordsAndFrames();
+    testHighLevelSingleRequestContiguousHelpers();
     testTrafficStatsPreSendFailure();
     testAdditionalDeviceHelpers();
     testAsyncApi();
@@ -7075,6 +7156,7 @@ int main() {
     testHighLevelNamedReadAndPoller();
     testHighLevelDeviceRangeCatalog();
     testHighLevelplcProfileDefaults();
+    testPublicProfileLimitLookup();
     testPlcProfileDescriptors();
     testQSeriesBlockRouteGuard();
     testCapabilityProfileFixtureSnapshot();

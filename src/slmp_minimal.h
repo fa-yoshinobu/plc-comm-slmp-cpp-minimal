@@ -149,6 +149,46 @@ enum class PlcProfile : uint8_t {
 };
 
 /**
+ * @enum ProfileLimitKey
+ * @brief Canonical key for one profile-specific SLMP request limit.
+ */
+enum class ProfileLimitKey : uint8_t {
+    DirectWordRead,
+    DirectWordWrite,
+    DirectBitRead,
+    DirectBitWrite,
+    RandomReadWord,
+    RandomWriteWord,
+    RandomWriteBit,
+    MonitorRegisterWord,
+    RandomReadWordExt,
+    RandomWriteWordExt,
+    RandomWriteBitExt,
+    MonitorRegisterWordExt,
+};
+
+/**
+ * @struct ProfileLimit
+ * @brief Operational request limits for one PLC profile and limit key.
+ */
+struct ProfileLimit {
+    size_t max_points = 0U;                 ///< Maximum point count accepted by one request.
+    size_t weighted_max_points = 0U;        ///< Weighted maximum when @ref has_weighted_max_points is true.
+    bool has_weighted_max_points = false;   ///< True only for commands with a second weighted limit.
+};
+
+/**
+ * @brief Read one request limit from the canonical table used by validation.
+ * @param profile Canonical PLC profile.
+ * @param key Requested limit key.
+ * @param out_limit Receives the operational limit on success and is unchanged on failure.
+ * @return True when the profile/key pair has a canonical value.
+ *
+ * This synchronous metadata lookup performs no PLC communication.
+ */
+bool profileLimit(PlcProfile profile, ProfileLimitKey key, ProfileLimit& out_limit) noexcept;
+
+/**
  * @brief Structured information for @ref Error::ProfileFeatureBlocked.
  */
 struct ProfileFeatureErrorInfo {
