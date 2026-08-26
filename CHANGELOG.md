@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-08-27
+
+- Release: Bumped the Arduino and PlatformIO package metadata to `5.1.0` for the additive high-level API and profile-limit release.
 - Library: Added typed `slmp::profileLimit`, `ProfileLimitKey`, and `ProfileLimit`, exposing operational point and weighted limits from the same canonical capability table used by request validation.
 - Library: Added canonical high-level `readWordsSingleRequest`, `writeWordsSingleRequest`, `readBitsSingleRequest`, and `writeBitsSingleRequest` helpers. Each delegates to one validated Direct command without splitting, fallback, or retry; low-level `SlmpClient` command APIs remain unchanged.
 

@@ -1,6 +1,6 @@
 {
   "name": "slmp-connect-cpp-minimal",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "description": "Compact SLMP binary client for Mitsubishi MELSEC PLCs on Arduino-compatible TCP and UDP transports with fixed caller-owned buffers.",
   "keywords": [
     "plc-comm",
