@@ -36,4 +36,27 @@ Status: `decision_pending`. The current APIs require callers to pass `j_net`, `d
 - [ ] Decide whether the public high-level representation should accept MELSEC notation such as `J1\X10` and `J1\W10`, or use another semantic qualified-address type.
 - [ ] After approval, define machine-verifiable acceptance criteria for implementation, tests, documentation, and any required migration.
 
+### SLMP-CPP-TODO-3: Remove unused Memory / Extend Unit functions from the public API
+
+Status: `approved`. Complete this public API cleanup in the next release. There are no users of these methods, so no compatibility alias or migration path is required.
+
+- [ ] Remove these 14 public methods:
+  - `readMemoryWords`
+  - `beginReadMemoryWords`
+  - `writeMemoryWords`
+  - `beginWriteMemoryWords`
+  - `readExtendUnitBytes`
+  - `beginReadExtendUnitBytes`
+  - `readExtendUnitWords`
+  - `readExtendUnitWord`
+  - `readExtendUnitDWord`
+  - `writeExtendUnitBytes`
+  - `beginWriteExtendUnitBytes`
+  - `writeExtendUnitWords`
+  - `writeExtendUnitWord`
+  - `writeExtendUnitDWord`
+- [ ] Do not retain public compatibility aliases or deprecated wrappers for commands `0x0601`, `0x0613`, `0x1601`, or `0x1613`.
+- [ ] Keep command encoding/decoding private only if another internal path requires it; otherwise remove it.
+- [ ] Update the public API baseline, tests, generated API reference, and changelog, then run the repository release gate and self-review.
+
 The cross-library comparison and the remaining one-at-a-time decisions are recorded in [SLMP library next-improvement GOAL](https://github.com/fa-yoshinobu/plc-comm-publish/blob/main/slmp_library_next_improvement_goal_20260830.md).
