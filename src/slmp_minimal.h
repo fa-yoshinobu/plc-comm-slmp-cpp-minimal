@@ -319,7 +319,8 @@ struct DeviceBlockWrite {
  * @endcode
  *
  * Device families exposed here match the generic direct-access helpers in
- * @ref SlmpClient. Extended devices such as `U\\G`, `U\\HG`, and `J\\device` use
+ * @ref SlmpClient. Qualified unit-buffer `Un\\G`, CPU-buffer `U3En\\G`, CPU
+ * periodic-buffer `U3En\\HG` (n = 0..3), and link-direct `Jn\\device` forms use
  * @ref ExtDeviceSpec instead of these factory helpers.
  */
 namespace dev {
@@ -570,8 +571,9 @@ struct LabelRandomWritePoint {
  * @struct ExtDeviceSpec
  * @brief Extended device address for Ext variants (readRandomExt, etc.).
  *
- * Represents either a module buffer (`U&#92;G` / `U&#92;HG`) or link direct
- * (`J&#92;device`) target.
+ * Represents a unit buffer (`Un&#92;G`), CPU buffer (`U3En&#92;G`), CPU
+ * periodic buffer (`U3En&#92;HG`, where n is 0 through 3), or link direct
+ * (`Jn&#92;device`) target.
  * Use the static factory methods to construct.
  */
 struct ExtDeviceSpec {
@@ -592,7 +594,11 @@ struct ExtDeviceSpec {
         ModuleBufferAddress mod;
         LinkDirectAddress link;
     };
-    /** @brief Construct a module buffer device (`U&#92;G` or `U&#92;HG`). */
+    /**
+     * @brief Construct a unit/CPU buffer device (`Un&#92;G`, `U3En&#92;G`, or `U3En&#92;HG`).
+     *
+     * HG requires n from 0 through 3.
+     */
     static inline ExtDeviceSpec moduleBuf(uint16_t slot, bool use_hg, uint32_t dev_no) noexcept {
         ExtDeviceSpec s{}; s.kind = Kind::ModuleBuf; s.mod.slot = slot; s.mod.use_hg = use_hg; s.mod.dev_no = dev_no; return s;
     }
@@ -1348,12 +1354,12 @@ class SlmpClient {
     /** @brief Read contact states (LSTS) for long retentive timers. */
     Error readLstsStates(int head_no, int points, bool* out, size_t capacity);
 
-    // --- Module Buffer (Intelligent Module U/G or U/HG, command 0x0401 sub 0x0080/0x0082) ---
+    // --- Qualified Buffer (unit Un\G; CPU U3En\G or U3En\HG, command 0x0401 sub 0x0080/0x0082) ---
 
     /**
-     * @brief Read words from intelligent module buffer memory.
-     * @param slot Module slot number in hex (e.g. 3 for U3, 0x3E0 for U3E0).
-     * @param use_hg true for HG (extended buffer), false for G (normal buffer).
+     * @brief Read words from qualified unit or CPU buffer memory.
+     * @param slot Qualified selector in hex (e.g. 3 for U3, 0x3E0 for U3E0).
+     * @param use_hg true only for CPU periodic buffer `U3En&#92;HG` (slot 0x3E0 through 0x3E3); false for `Un&#92;G` or `U3En&#92;G`.
      * @param dev_no Device number (buffer memory address).
      * @param points Number of words to read.
      * @param out Output buffer.

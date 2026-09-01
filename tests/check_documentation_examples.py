@@ -12,6 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docsrc" / "user" / "USAGE_GUIDE.md"
+HEADER = ROOT / "src" / "slmp_minimal.h"
+API_REFERENCE = ROOT / "docsrc" / "user" / "API_REFERENCE.md"
 README = ROOT / "examples" / "README.md"
 PLATFORMIO = ROOT / "platformio.ini"
 RUN_CI = ROOT / "run_ci.bat"
@@ -44,6 +46,19 @@ def require_order(code: str, *needles: str) -> None:
         if next_position < 0:
             raise AssertionError(f"missing ordered documentation token: {needle}")
         position = next_position
+
+
+def check_qualified_buffer_notation() -> None:
+    header = HEADER.read_text(encoding="utf-8")
+    api_reference = API_REFERENCE.read_text(encoding="utf-8")
+    if "`U\\\\HG`" in header or "U\\\\HG, and J\\\\device" in api_reference:
+        raise AssertionError("qualified CPU periodic buffer must not be documented as general U\\HG")
+    for token in ("Un\\\\G", "U3En\\\\G", "U3En\\\\HG"):
+        if token not in header:
+            raise AssertionError(f"public header is missing qualified-buffer notation: {token}")
+    for token in ("Un&#92;G", "U3En&#92;G", "U3En&#92;HG"):
+        if token not in api_reference:
+            raise AssertionError(f"API reference is missing qualified-buffer notation: {token}")
 
 
 def check_w6300_contract() -> None:
@@ -224,6 +239,7 @@ def main() -> int:
     args = parser.parse_args()
 
     markdown = GUIDE.read_text(encoding="utf-8").replace("\r\n", "\n")
+    check_qualified_buffer_notation()
     check_w6300_contract()
     fragments, sketches = check_safety_contract(markdown)
     compile_fences(args.compiler, fragments, sketches)

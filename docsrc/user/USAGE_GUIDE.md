@@ -141,6 +141,10 @@ without changing the intended CPU buffer when the selected request target
 identifies a different CPU or Own Station. Cross-CPU reads remain valid. See the
 shared [iQ-R target guidance](https://fa-yoshinobu.github.io/plc-comm-docs-site/plc-setup/slmp/iq-r/#multi-cpu-cpu-buffer-target).
 
+CPU buffer memory uses `U3En\G...` and CPU periodic buffer memory uses
+`U3En\HG...`, where `n` is `0` through `3`. Thus `U3E0\HG...` through
+`U3E3\HG...` are valid, while `U0\HG...` and `U3E4\HG...` are invalid.
+
 ## Extended device access
 
 `G`, `HG`, and `J` devices are not normal standalone addresses. The C++ high-level

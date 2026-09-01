@@ -895,7 +895,7 @@ This namespace is the recommended way to create DeviceAddress values in applicat
 
 Typical usage: autod100=slmp::dev::D(profile,slmp::dev::dec(100)); autox1a=slmp::dev::X(profile,slmp::dev::hex(0x1A)); autord10=slmp::dev::RD(profile,slmp::dev::dec(10)); autoltn0=slmp::dev::LTN(profile,slmp::dev::dec(0));
 
-Device families exposed here match the generic direct-access helpers in SlmpClient. Extended devices such as U\\G, U\\HG, and J\\device use ExtDeviceSpec instead of these factory helpers.
+Device families exposed here match the generic direct-access helpers in SlmpClient. Qualified unit-buffer Un\\G, CPU-buffer U3En\\G, CPU periodic-buffer U3En\\HG (n = 0..3), and link-direct Jn\\device forms use ExtDeviceSpec instead of these factory helpers.
 
 #### Functions
 
@@ -2635,14 +2635,14 @@ Read contact states (LSTS) for long retentive timers.
 Error slmp::SlmpClient::readWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, uint16_t *out, size_t capacity)
 ```
 
-Read words from intelligent module buffer memory.
+Read words from qualified unit or CPU buffer memory.
 
-slot Module slot number in hex (e.g. 3 for U3, 0x3E0 for U3E0). use_hg true for HG (extended buffer), false for G (normal buffer). dev_no Device number (buffer memory address). points Number of words to read. out Output buffer. capacity Capacity of out buffer (in elements).
+slot Qualified selector in hex (e.g. 3 for U3, 0x3E0 for U3E0). use_hg true only for CPU periodic buffer U3En&#92;HG (slot 0x3E0 through 0x3E3); false for Un&#92;G or U3En&#92;G. dev_no Device number (buffer memory address). points Number of words to read. out Output buffer. capacity Capacity of out buffer (in elements).
 
 | Parameter | Description |
 | --- | --- |
-| `slot` | Module slot number in hex (e.g. 3 for U3, 0x3E0 for U3E0). |
-| `use_hg` | true for HG (extended buffer), false for G (normal buffer). |
+| `slot` | Qualified selector in hex (e.g. 3 for U3, 0x3E0 for U3E0). |
+| `use_hg` | true only for CPU periodic buffer U3En&#92;HG (slot 0x3E0 through 0x3E3); false for Un&#92;G or U3En&#92;G. |
 | `dev_no` | Device number (buffer memory address). |
 | `points` | Number of words to read. |
 | `out` | Output buffer. |
@@ -4106,7 +4106,7 @@ Positive, even byte length
 
 Extended device address for Ext variants (readRandomExt, etc.).
 
-Represents either a module buffer (U&#92;G / U&#92;HG) or link direct (J&#92;device) target. Use the static factory methods to construct.
+Represents a unit buffer (Un&#92;G), CPU buffer (U3En&#92;G), CPU periodic buffer (U3En&#92;HG, where n is 0 through 3), or link direct (Jn&#92;device) target. Use the static factory methods to construct.
 
 #### Enums
 
@@ -4145,7 +4145,9 @@ LinkDirectAddress slmp::ExtDeviceSpec::link
 static ExtDeviceSpec slmp::ExtDeviceSpec::moduleBuf(uint16_t slot, bool use_hg, uint32_t dev_no) noexcept
 ```
 
-Construct a module buffer device (U&#92;G or U&#92;HG).
+Construct a unit/CPU buffer device (Un&#92;G, U3En&#92;G, or U3En&#92;HG).
+
+HG requires n from 0 through 3.
 
 #### `linkDirect`
 
