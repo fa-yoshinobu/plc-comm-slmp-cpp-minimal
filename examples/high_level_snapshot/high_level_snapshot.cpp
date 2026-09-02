@@ -42,6 +42,25 @@ constexpr PlcProfile kPlcProfile = PlcProfile::IqR;
     return slmp::highlevel::readNamed(plc, addresses, out);
 }
 
+[[maybe_unused]] slmp::Error readQualifiedAndDiagnosticValues(
+    slmp::SlmpClient& plc,
+    uint16_t& module_word,
+    bool& link_bit,
+    uint16_t& latest_error_code) {
+    const slmp::ExtendedDeviceSpec module =
+        slmp::ExtendedDeviceSpec::moduleBuf(3U, false, 100U);
+    slmp::Error error = plc.readWordsExtended(module, 1U, &module_word, 1U);
+    if (error != slmp::Error::Ok) return error;
+
+    const slmp::ExtendedDeviceSpec link =
+        slmp::ExtendedDeviceSpec::linkDirect(
+            1U, slmp::DeviceCode::X, 0x10U);
+    error = plc.readBitsExtended(link, 1U, &link_bit, 1U);
+    if (error != slmp::Error::Ok) return error;
+
+    return plc.readLatestSelfDiagnosisErrorCode(latest_error_code);
+}
+
 [[maybe_unused]] slmp::Error writeMixedValues(slmp::SlmpClient& plc) {
     Snapshot updates;
     // Each update is independent; use safe test addresses in real projects.

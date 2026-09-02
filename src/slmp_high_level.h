@@ -374,6 +374,43 @@ const char* deviceRangeProfileLabel(PlcProfile profile);
 Error readDeviceRangeCatalogForPlcProfile(SlmpClient& client, PlcProfile profile, DeviceRangeCatalog& out);
 
 /**
+ * @brief Parse one unqualified direct device address.
+ *
+ * Accepted forms contain only a device code and device number, for example
+ * `D100` or `X10`. Typed/bit expressions such as `D100:U` and `D50.A`, and
+ * qualified routes such as `J1\X10` and `U0\G100`, are rejected.
+ *
+ * @param address Direct device text to parse.
+ * @param family Explicit PLC profile used for device-number interpretation.
+ * @param out Parsed direct device address.
+ * @return @ref Error::Ok on success.
+ */
+Error parseDeviceAddress(const char* address, PlcProfile family, DeviceAddress& out);
+
+/**
+ * @brief Format one direct device address into canonical uppercase text.
+ *
+ * @param address Direct device address to format.
+ * @param family Explicit PLC profile used for device-number formatting; it
+ *        must match the profile retained by @p address.
+ * @param out Caller-provided destination buffer.
+ * @param out_size Destination buffer size in bytes.
+ * @return @ref Error::Ok on success.
+ */
+Error formatDeviceAddress(const DeviceAddress& address, PlcProfile family, char* out, size_t out_size);
+
+/**
+ * @brief Parse and format one unqualified direct device address canonically.
+ *
+ * @param address Direct device text to normalize.
+ * @param family Explicit PLC profile used for device-number interpretation.
+ * @param out Caller-provided destination buffer.
+ * @param out_size Destination buffer size in bytes.
+ * @return @ref Error::Ok on success.
+ */
+Error normalizeDeviceAddress(const char* address, PlcProfile family, char* out, size_t out_size);
+
+/**
  * @brief Parse a high-level address string.
  *
  * Accepted forms:
@@ -583,32 +620,15 @@ Error writeTyped(SlmpClient& client, const char* address, const Value& value);
 Error writeBitInWord(SlmpClient& client, const char* device, int bit_index, bool value);
 
 /**
- * @brief Update one bit through an immutable U-qualified module-buffer word route.
+ * @brief Update one bit through an immutable semantic Extended Device word route.
  *
  * The operation has the same complete preflight, mandatory read/write, shared
  * deadline, non-PLC-atomic, no-retry, and outcome-unknown contract as
  * @ref writeBitInWord.
  */
-Error writeBitInWordModuleBuf(
+Error writeBitInWordExtended(
     SlmpClient& client,
-    uint16_t slot,
-    bool use_hg,
-    uint32_t dev_no,
-    int bit_index,
-    bool value);
-
-/**
- * @brief Update one bit through an immutable J-qualified link-direct word route.
- *
- * The operation has the same complete preflight, mandatory read/write, shared
- * deadline, non-PLC-atomic, no-retry, and outcome-unknown contract as
- * @ref writeBitInWord.
- */
-Error writeBitInWordLinkDirect(
-    SlmpClient& client,
-    uint8_t j_net,
-    DeviceCode code,
-    uint32_t dev_no,
+    const ExtendedDeviceSpec& device,
     int bit_index,
     bool value);
 
@@ -635,19 +655,9 @@ class BitInWordWriteOperation {
         int bit_index,
         bool value,
         uint32_t now_ms);
-    Error beginModuleBuf(
+    Error beginExtended(
         SlmpClient& client,
-        uint16_t slot,
-        bool use_hg,
-        uint32_t dev_no,
-        int bit_index,
-        bool value,
-        uint32_t now_ms);
-    Error beginLinkDirect(
-        SlmpClient& client,
-        uint8_t j_net,
-        DeviceCode code,
-        uint32_t dev_no,
+        const ExtendedDeviceSpec& device,
         int bit_index,
         bool value,
         uint32_t now_ms);
@@ -658,7 +668,7 @@ class BitInWordWriteOperation {
 
   private:
     enum class State : uint8_t { Idle, Reading, Writing, Complete };
-    enum class Route : uint8_t { Direct, ModuleBuf, LinkDirect };
+    enum class Route : uint8_t { Direct, Extended };
     Error start(
         SlmpClient& client,
         Route route,
@@ -669,11 +679,8 @@ class BitInWordWriteOperation {
 
     SlmpClient* client_ = nullptr;
     DeviceAddress device_{PlcProfile::Unspecified, DeviceCode::D, 0U};
+    ExtendedDeviceSpec extended_device_ = ExtendedDeviceSpec::moduleBuf(0U, false, 0U);
     Route route_ = Route::Direct;
-    uint16_t slot_ = 0U;
-    bool use_hg_ = false;
-    uint8_t j_net_ = 0U;
-    uint32_t route_device_no_ = 0U;
     uint16_t word_ = 0U;
     int bit_index_ = 0;
     bool value_ = false;

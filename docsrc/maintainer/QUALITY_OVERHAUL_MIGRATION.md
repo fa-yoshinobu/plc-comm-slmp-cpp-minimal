@@ -2,11 +2,94 @@
 
 This record preserves the approved target contract and verification state for the breaking quality overhaul. User documentation describes only the resulting supported behavior.
 
+## DECISION-SLMP-ADDRESS-NAMING-001 — Separate direct devices from address specifications
+
+Scope: public direct-device and typed/bit address parsing, formatting,
+normalization, tests, generated API reference, and migration guidance.
+
+Target contract: `DeviceAddress` represents only an unqualified device code and
+number such as `D100` or `X10`. `parseDeviceAddress`, `formatDeviceAddress`, and
+`normalizeDeviceAddress` are the canonical direct-device utilities.
+`AddressSpec`, `parseAddressSpec`, `formatAddressSpec`, and `normalizeAddress`
+remain the canonical typed/bit-expression utilities for forms such as
+`D100:U` and `D50.A`. Qualified routes remain `ExtendedDeviceSpec` values and
+are rejected by the direct-device parser.
+
+Compatibility impact: the existing types and AddressSpec utilities retain
+their names and signatures. The direct-device utilities are additive; no
+synonym type, parser, formatter, or compatibility alias is introduced.
+
+Acceptance criteria:
+
+1. `D100` and `X10` round-trip through the direct-device APIs with the selected
+   profile's numbering rules.
+2. `D100:U` and `D50.A` round-trip only through the AddressSpec APIs and are
+   rejected by the direct-device parser.
+3. `J1\X10` and `U0\G100` are rejected by the direct-device parser.
+4. Parsing and formatting do not construct requests or alter device code,
+   address, route, or wire behavior.
+5. Public headers and generated API reference contain only the two existing
+   address types and their uniquely named canonical utilities.
+
+Live PLC disposition: no live PLC verification is required. These pure
+address-text utilities do not send requests, and all existing request paths
+and wire codecs are unchanged.
+
+- [x] Implementation completed without duplicate address types or aliases.
+- [x] Acceptance tests and relevant repository checks passed.
+- [x] Codex self-review completed against the approved contract and actual diff.
+- [x] Wire-preserving live PLC disposition recorded.
+- [x] User guide, migration note, changelog, and generated API reference agree.
+- [x] Final acceptance criteria verified.
+
+## SLMP-CPP-EXTENDED-20260903 — Semantic Extended Device surface
+
+Scope: `SL-NAME-001`, `SL-API-001`, `SL-API-006`, `SL-API-007`,
+`SL-API-008`, `SL-CONVENIENCE-001`, and the C++ portion of
+`DECISION-SLMP-PUBLIC-API-001`.
+
+Target contract: `ExtendedDeviceSpec` is the canonical qualified-address type.
+`readWordsExtended` / `writeWordsExtended` accept module-buffer `Un\G`,
+`U3En\G`, and `U3E0\HG` through `U3E3\HG`, plus link-direct Word devices.
+`readBitsExtended` / `writeBitsExtended` accept link-direct bit devices only.
+`writeBitInWordExtended` and `BitInWordWriteOperation::beginExtended` preserve
+the established mandatory read/write order, one absolute deadline, no retry,
+and outcome-unknown behavior. `readLatestSelfDiagnosisErrorCode` reads exactly
+one raw Word from `SD0` in one ordinary Direct Read request.
+
+Compatibility impact: the six raw module-buffer and ten raw link-direct public
+entries are removed without aliases; callers pass one `ExtendedDeviceSpec`
+instead. The fourteen Memory / Extend Unit public methods for commands
+`0x0601`, `0x0613`, `0x1601`, and `0x1613` are removed without replacement or
+compatibility wrappers. `ExtDeviceSpec` remains an alias of the same canonical
+type, and the four old `...Ext` random/monitor names plus their four `begin...`
+counterparts delegate directly to the corresponding `...Extended` methods.
+
+Acceptance criteria: the public headers and generated reference contain no raw
+route-field or removed Memory / Extend Unit entries; valid semantic routes
+retain the established command, subcommand, payload, validation, timeout, and
+error behavior; invalid unit, HG selector, address span, count, and mixed route
+are rejected before transport; canonical and migration names produce identical
+frames and errors; tests cover the synchronous and asynchronous routes and the
+one-request `SD0` helper.
+
+Live PLC disposition: no new live communication is required. The semantic entries
+reuse the already-covered route codecs without changing command, subcommand, or
+payload encoding; the other changes remove public entry points or expose `SD0`
+through the established single Direct Read path.
+
+- [x] Implementation and public-surface cleanup completed.
+- [x] Acceptance tests, public-header conformance, and repository checks passed.
+- [x] Codex self-review completed against the approved contract and actual diff.
+- [x] Live PLC verification disposition recorded for the wire-preserving changes.
+- [x] User guide, migration note, changelog, and generated API reference agree.
+- [x] Final acceptance criteria verified.
+
 ## SLMP-BIT-RMW-20260807 — Complete-route bit-in-word contract
 
 Scope: direct, U-qualified module-buffer, and J-qualified link-direct complete-word routes; synchronous and non-blocking high-level APIs.
 
-Target contract: `writeBitInWord`, `writeBitInWordModuleBuf`, and `writeBitInWordLinkDirect` prevalidate their complete immutable route and both requests, own one local client turn, and use one absolute deadline after admission. A successful read always produces exactly one write even when unchanged. The pair is not PLC-atomic, never retries, and an unconfirmed possibly transmitted write is `OutcomeUnknown`. `BitInWordWriteOperation` exposes all three routes under the same contract.
+Target contract: `writeBitInWord` and `writeBitInWordExtended` prevalidate their complete immutable route and both requests, own one local client turn, and use one absolute deadline after admission. A successful read always produces exactly one write even when unchanged. The pair is not PLC-atomic, never retries, and an unconfirmed possibly transmitted write is `OutcomeUnknown`. `BitInWordWriteOperation` exposes Direct and semantic Extended routes under the same contract.
 
 Compatibility impact: qualified complete-word routes no longer require callers to recreate the RMW sequence, and the compound timeout no longer restarts between read and write.
 
@@ -701,6 +784,11 @@ No live PLC communication is authorized by this document.
 - [x] New public-API verification completed: D-128/D-129/D-131 live regressions and D-132 physical-area classification passed; D-130 is a deterministic local result-key contract requiring no new PLC communication.
 - [x] D-132 Extend Unit versus HG physical-area classification completed: independent values remained stable through immediate, 50 ms, 250 ms, and 1 s cross-reads.
 - [x] Removed the misleading CPU-buffer aliases and alias-only enum; retained distinct Extend Unit and qualified HG surfaces.
+
+The public Extend Unit surface described by this historical 2026-07-12 delta
+was later removed by the approved `SLMP-CPP-EXTENDED-20260903` contract. The
+qualified HG Extended Device surface remains; no Memory / Extend Unit public
+compatibility wrapper remains.
 
 ## NR-006: Lifetime traffic statistics
 

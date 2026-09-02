@@ -124,10 +124,11 @@ def check_safety_contract(markdown: str) -> tuple[dict[str, str], dict[str, str]
 
     require_order(
         fragments["extended_device"],
-        "readWordsModuleBuf",
-        "writeWordsModuleBuf(3, false, 100, moduleWrite",
+        "ExtendedDeviceSpec::moduleBuf",
+        "readWordsExtended(moduleBuffer",
+        "writeWordsExtended(moduleBuffer, moduleWrite",
         "moduleWriteErr == slmp::Error::Ok",
-        "writeWordsModuleBuf(3, false, 100, originalModuleWords",
+        "writeWordsExtended(moduleBuffer, originalModuleWords",
         "restoreErr == slmp::Error::OutcomeUnknown",
         "restoreErr != slmp::Error::Ok",
         "Restoration failed. Inspect and reconcile",

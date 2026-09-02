@@ -21,14 +21,9 @@ struct SlmpClientAccess {
         return client.validateWordReadWriteAdmission(device);
     }
 
-    static Error validateModuleBufWordReadWriteAdmission(
-        SlmpClient& client, uint16_t slot, bool use_hg, uint32_t dev_no) {
-        return client.validateModuleBufWordReadWriteAdmission(slot, use_hg, dev_no);
-    }
-
-    static Error validateLinkDirectWordReadWriteAdmission(
-        SlmpClient& client, uint8_t j_net, DeviceCode code, uint32_t dev_no) {
-        return client.validateLinkDirectWordReadWriteAdmission(j_net, code, dev_no);
+    static Error validateExtendedWordReadWriteAdmission(
+        SlmpClient& client, const ExtendedDeviceSpec& device) {
+        return client.validateExtendedWordReadWriteAdmission(device);
     }
 
     static Error beginCompoundDeadline(SlmpClient& client, uint32_t now_ms) {
@@ -556,6 +551,36 @@ static Error copyTextToBuffer(const std::string& text, char* out, size_t out_siz
     if (text.size() + 1U > out_size) return Error::BufferTooSmall;
     memcpy(out, text.c_str(), text.size() + 1U);
     return Error::Ok;
+}
+
+static Error formatDeviceOnlyText(
+    const DeviceAddress& address,
+    const PlcProfile* family,
+    std::string& out,
+    const DeviceMeta** out_meta = nullptr
+) {
+    if (family == nullptr || !isSpecifiedPlcProfile(*family)) return Error::InvalidArgument;
+    if (address.profile() != *family) return Error::InvalidArgument;
+
+    const DeviceMeta* meta = findDeviceMetaByCode(address.code());
+    if (meta == nullptr) return Error::UnsupportedDevice;
+    if (!isDeviceSupportedForPlcProfile(*meta, family)) return Error::UnsupportedDevice;
+
+    out.assign(meta->name);
+    appendUnsignedText(out, address.number(), effectiveDeviceRadix(*meta, family));
+    if (out_meta != nullptr) *out_meta = meta;
+    return Error::Ok;
+}
+
+static Error formatDeviceOnly(
+    const DeviceAddress& address,
+    const PlcProfile* family,
+    char* out,
+    size_t out_size
+) {
+    std::string formatted;
+    const Error err = formatDeviceOnlyText(address, family, formatted);
+    return err == Error::Ok ? copyTextToBuffer(formatted, out, out_size) : err;
 }
 
 static Value decodeWordValue(uint16_t raw, ValueType type) {
@@ -1636,6 +1661,32 @@ static Error writeBitInWordImpl(SlmpClient& client, const PlcProfile* family, co
 static Error writeTypedImpl(SlmpClient& client, const PlcProfile* family, const char* device, const char* dtype, const Value& value);
 static Error writeTypedImpl(SlmpClient& client, const PlcProfile* family, const char* address, const Value& value);
 
+Error parseDeviceAddress(const char* address, PlcProfile family, DeviceAddress& out) {
+    if (!isSpecifiedPlcProfile(family)) return Error::InvalidArgument;
+    return parseDeviceOnly(address, out, nullptr, &family);
+}
+
+Error formatDeviceAddress(
+    const DeviceAddress& address,
+    PlcProfile family,
+    char* out,
+    size_t out_size
+) {
+    return formatDeviceOnly(address, &family, out, out_size);
+}
+
+Error normalizeDeviceAddress(
+    const char* address,
+    PlcProfile family,
+    char* out,
+    size_t out_size
+) {
+    DeviceAddress parsed{PlcProfile::Unspecified, DeviceCode::D, 0U};
+    const Error err = parseDeviceAddress(address, family, parsed);
+    if (err != Error::Ok) return err;
+    return formatDeviceAddress(parsed, family, out, out_size);
+}
+
 static Error parseAddressSpecImpl(const char* address, const PlcProfile* family, AddressSpec& out) {
     const std::string text = trimAscii(address);
     if (text.empty()) return Error::InvalidArgument;
@@ -1688,11 +1739,11 @@ Error parseAddressSpec(const char* address, PlcProfile family, AddressSpec& out)
 }
 
 static Error formatAddressSpecImpl(const AddressSpec& spec, const PlcProfile* family, char* out, size_t out_size) {
-    const DeviceMeta* meta = findDeviceMetaByCode(spec.device.code());
-    if (meta == nullptr) return Error::UnsupportedDevice;
-    if (!isDeviceSupportedForPlcProfile(*meta, family)) return Error::UnsupportedDevice;
+    std::string formatted;
+    const DeviceMeta* meta = nullptr;
+    const Error device_error = formatDeviceOnlyText(spec.device, family, formatted, &meta);
+    if (device_error != Error::Ok) return device_error;
     if (spec.bit_index < -1 || spec.bit_index > 15) return Error::InvalidArgument;
-    if (family == nullptr && requiresExplicitPlcProfile(*meta)) return Error::InvalidArgument;
 
     if (spec.bit_index >= 0) {
         if (isBitDeviceCode(meta->code) || spec.type != ValueType::Bit) return Error::InvalidArgument;
@@ -1702,9 +1753,6 @@ static Error formatAddressSpecImpl(const AddressSpec& spec, const PlcProfile* fa
         if (normalized_type != spec.type) return Error::InvalidArgument;
         if (!validateLongReadType(spec.device.code(), spec.type)) return Error::InvalidArgument;
     }
-
-    std::string formatted(meta->name);
-    appendUnsignedText(formatted, spec.device.number(), effectiveDeviceRadix(*meta, family));
 
     if (spec.bit_index >= 0) {
         formatted.push_back('.');
@@ -1907,42 +1955,19 @@ Error BitInWordWriteOperation::begin(
     return start(client, Route::Direct, bit_index, value, now_ms);
 }
 
-Error BitInWordWriteOperation::beginModuleBuf(
+Error BitInWordWriteOperation::beginExtended(
     SlmpClient& client,
-    uint16_t slot,
-    bool use_hg,
-    uint32_t dev_no,
+    const ExtendedDeviceSpec& device,
     int bit_index,
     bool value,
     uint32_t now_ms) {
     if (isBusy() || client.isBusy()) return Error::Busy;
     if (bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
-    const Error error = detail::SlmpClientAccess::validateModuleBufWordReadWriteAdmission(
-        client, slot, use_hg, dev_no);
+    const Error error = detail::SlmpClientAccess::validateExtendedWordReadWriteAdmission(
+        client, device);
     if (error != Error::Ok) return error;
-    slot_ = slot;
-    use_hg_ = use_hg;
-    route_device_no_ = dev_no;
-    return start(client, Route::ModuleBuf, bit_index, value, now_ms);
-}
-
-Error BitInWordWriteOperation::beginLinkDirect(
-    SlmpClient& client,
-    uint8_t j_net,
-    DeviceCode code,
-    uint32_t dev_no,
-    int bit_index,
-    bool value,
-    uint32_t now_ms) {
-    if (isBusy() || client.isBusy()) return Error::Busy;
-    if (bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
-    const Error error = detail::SlmpClientAccess::validateLinkDirectWordReadWriteAdmission(
-        client, j_net, code, dev_no);
-    if (error != Error::Ok) return error;
-    j_net_ = j_net;
-    device_ = DeviceAddress{client.plcProfile(), code, dev_no};
-    route_device_no_ = dev_no;
-    return start(client, Route::LinkDirect, bit_index, value, now_ms);
+    extended_device_ = device;
+    return start(client, Route::Extended, bit_index, value, now_ms);
 }
 
 Error BitInWordWriteOperation::start(
@@ -1963,13 +1988,9 @@ Error BitInWordWriteOperation::start(
         case Route::Direct:
             error = client.beginReadWords(device_, 1U, &word_, 1U, now_ms);
             break;
-        case Route::ModuleBuf:
-            error = client.beginReadWordsModuleBuf(
-                slot_, use_hg_, route_device_no_, 1U, &word_, 1U, now_ms);
-            break;
-        case Route::LinkDirect:
-            error = client.beginReadWordsLinkDirect(
-                j_net_, device_.code(), route_device_no_, 1U, &word_, 1U, now_ms);
+        case Route::Extended:
+            error = client.beginReadWordsExtended(
+                extended_device_, 1U, &word_, 1U, now_ms);
             break;
     }
     if (error != Error::Ok) {
@@ -1998,13 +2019,9 @@ void BitInWordWriteOperation::update(uint32_t now_ms) {
             case Route::Direct:
                 error = client_->beginWriteWords(device_, &word_, 1U, now_ms);
                 break;
-            case Route::ModuleBuf:
-                error = client_->beginWriteWordsModuleBuf(
-                    slot_, use_hg_, route_device_no_, &word_, 1U, now_ms);
-                break;
-            case Route::LinkDirect:
-                error = client_->beginWriteWordsLinkDirect(
-                    j_net_, device_.code(), route_device_no_, &word_, 1U, now_ms);
+            case Route::Extended:
+                error = client_->beginWriteWordsExtended(
+                    extended_device_, &word_, 1U, now_ms);
                 break;
         }
         if (error != Error::Ok) {
@@ -2059,53 +2076,25 @@ static Error writeBitInWordImpl(SlmpClient& client, const PlcProfile* family, co
     return err;
 }
 
-Error writeBitInWordModuleBuf(
+Error writeBitInWordExtended(
     SlmpClient& client,
-    uint16_t slot,
-    bool use_hg,
-    uint32_t dev_no,
+    const ExtendedDeviceSpec& device,
     int bit_index,
     bool value) {
     if (client.isBusy()) return Error::Busy;
     if (bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
-    Error error = detail::SlmpClientAccess::validateModuleBufWordReadWriteAdmission(
-        client, slot, use_hg, dev_no);
+    Error error = detail::SlmpClientAccess::validateExtendedWordReadWriteAdmission(
+        client, device);
     if (error != Error::Ok) return error;
     error = detail::SlmpClientAccess::beginCompoundDeadlineNow(client);
     if (error != Error::Ok) return error;
     uint16_t word = 0U;
-    error = client.readWordsModuleBuf(slot, use_hg, dev_no, 1U, &word, 1U);
+    error = client.readWordsExtended(device, 1U, &word, 1U);
     if (error == Error::Ok) {
         const uint16_t mask = static_cast<uint16_t>(1U << bit_index);
         word = value ? static_cast<uint16_t>(word | mask)
                      : static_cast<uint16_t>(word & static_cast<uint16_t>(~mask));
-        error = client.writeWordsModuleBuf(slot, use_hg, dev_no, &word, 1U);
-    }
-    detail::SlmpClientAccess::endCompoundDeadline(client);
-    return error;
-}
-
-Error writeBitInWordLinkDirect(
-    SlmpClient& client,
-    uint8_t j_net,
-    DeviceCode code,
-    uint32_t dev_no,
-    int bit_index,
-    bool value) {
-    if (client.isBusy()) return Error::Busy;
-    if (bit_index < 0 || bit_index > 15) return Error::InvalidArgument;
-    Error error = detail::SlmpClientAccess::validateLinkDirectWordReadWriteAdmission(
-        client, j_net, code, dev_no);
-    if (error != Error::Ok) return error;
-    error = detail::SlmpClientAccess::beginCompoundDeadlineNow(client);
-    if (error != Error::Ok) return error;
-    uint16_t word = 0U;
-    error = client.readWordsLinkDirect(j_net, code, dev_no, 1U, &word, 1U);
-    if (error == Error::Ok) {
-        const uint16_t mask = static_cast<uint16_t>(1U << bit_index);
-        word = value ? static_cast<uint16_t>(word | mask)
-                     : static_cast<uint16_t>(word & static_cast<uint16_t>(~mask));
-        error = client.writeWordsLinkDirect(j_net, code, dev_no, &word, 1U);
+        error = client.writeWordsExtended(device, &word, 1U);
     }
     detail::SlmpClientAccess::endCompoundDeadline(client);
     return error;

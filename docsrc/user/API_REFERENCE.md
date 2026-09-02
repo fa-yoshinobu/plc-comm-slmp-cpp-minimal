@@ -145,6 +145,16 @@ Returns: True when the profile/key pair has a canonical value.
 
 Device codes and addressing helpers.
 
+#### Aliases
+
+#### `ExtDeviceSpec`
+
+```cpp
+using slmp::ExtDeviceSpec = ExtendedDeviceSpec
+```
+
+Migration alias for ExtendedDeviceSpec.
+
 #### Enums
 
 #### `DeviceCode`
@@ -422,6 +432,64 @@ client Connected low-level client instance. profile Explicit PLC profile to use 
 
 Returns: Error::Ok on complete success; otherwise the first error, with no partial catalog published through out.
 
+#### `parseDeviceAddress`
+
+```cpp
+Error slmp::highlevel::parseDeviceAddress(const char *address, PlcProfile family, DeviceAddress &out)
+```
+
+Parse one unqualified direct device address.
+
+Accepted forms contain only a device code and device number, for example D100 or X10. Typed/bit expressions such as D100:U and D50.A, and qualified routes such as J1\X10 and U0\G100, are rejected.
+
+address Direct device text to parse. family Explicit PLC profile used for device-number interpretation. out Parsed direct device address. Error::Ok on success.
+
+| Parameter | Description |
+| --- | --- |
+| `address` | Direct device text to parse. |
+| `family` | Explicit PLC profile used for device-number interpretation. |
+| `out` | Parsed direct device address. |
+
+Returns: Error::Ok on success.
+
+#### `formatDeviceAddress`
+
+```cpp
+Error slmp::highlevel::formatDeviceAddress(const DeviceAddress &address, PlcProfile family, char *out, size_t out_size)
+```
+
+Format one direct device address into canonical uppercase text.
+
+address Direct device address to format. family Explicit PLC profile used for device-number formatting; it must match the profile retained by address. out Caller-provided destination buffer. out_size Destination buffer size in bytes. Error::Ok on success.
+
+| Parameter | Description |
+| --- | --- |
+| `address` | Direct device address to format. |
+| `family` | Explicit PLC profile used for device-number formatting; it must match the profile retained by address. |
+| `out` | Caller-provided destination buffer. |
+| `out_size` | Destination buffer size in bytes. |
+
+Returns: Error::Ok on success.
+
+#### `normalizeDeviceAddress`
+
+```cpp
+Error slmp::highlevel::normalizeDeviceAddress(const char *address, PlcProfile family, char *out, size_t out_size)
+```
+
+Parse and format one unqualified direct device address canonically.
+
+address Direct device text to normalize. family Explicit PLC profile used for device-number interpretation. out Caller-provided destination buffer. out_size Destination buffer size in bytes. Error::Ok on success.
+
+| Parameter | Description |
+| --- | --- |
+| `address` | Direct device text to normalize. |
+| `family` | Explicit PLC profile used for device-number interpretation. |
+| `out` | Caller-provided destination buffer. |
+| `out_size` | Destination buffer size in bytes. |
+
+Returns: Error::Ok on success.
+
 #### `parseAddressSpec`
 
 ```cpp
@@ -671,23 +739,13 @@ client Connected low-level client instance. device Base word device string such 
 
 Returns: Error::Ok on success.
 
-#### `writeBitInWordModuleBuf`
+#### `writeBitInWordExtended`
 
 ```cpp
-Error slmp::highlevel::writeBitInWordModuleBuf(SlmpClient &client, uint16_t slot, bool use_hg, uint32_t dev_no, int bit_index, bool value)
+Error slmp::highlevel::writeBitInWordExtended(SlmpClient &client, const ExtendedDeviceSpec &device, int bit_index, bool value)
 ```
 
-Update one bit through an immutable U-qualified module-buffer word route.
-
-The operation has the same complete preflight, mandatory read/write, shared deadline, non-PLC-atomic, no-retry, and outcome-unknown contract as writeBitInWord.
-
-#### `writeBitInWordLinkDirect`
-
-```cpp
-Error slmp::highlevel::writeBitInWordLinkDirect(SlmpClient &client, uint8_t j_net, DeviceCode code, uint32_t dev_no, int bit_index, bool value)
-```
-
-Update one bit through an immutable J-qualified link-direct word route.
+Update one bit through an immutable semantic Extended Device word route.
 
 The operation has the same complete preflight, mandatory read/write, shared deadline, non-PLC-atomic, no-retry, and outcome-unknown contract as writeBitInWord.
 
@@ -895,7 +953,7 @@ This namespace is the recommended way to create DeviceAddress values in applicat
 
 Typical usage: autod100=slmp::dev::D(profile,slmp::dev::dec(100)); autox1a=slmp::dev::X(profile,slmp::dev::hex(0x1A)); autord10=slmp::dev::RD(profile,slmp::dev::dec(10)); autoltn0=slmp::dev::LTN(profile,slmp::dev::dec(0));
 
-Device families exposed here match the generic direct-access helpers in SlmpClient. Qualified unit-buffer Un\\G, CPU-buffer U3En\\G, CPU periodic-buffer U3En\\HG (n = 0..3), and link-direct Jn\\device forms use ExtDeviceSpec instead of these factory helpers.
+Device families exposed here match the generic direct-access helpers in SlmpClient. Qualified unit-buffer Un\\G, CPU-buffer U3En\\G, CPU periodic-buffer U3En\\HG (n = 0..3), and link-direct Jn\\device forms use ExtendedDeviceSpec instead of these factory helpers.
 
 #### Functions
 
@@ -1358,16 +1416,10 @@ BitInWordWriteOperation & slmp::highlevel::BitInWordWriteOperation::operator=(co
 Error slmp::highlevel::BitInWordWriteOperation::begin(SlmpClient &client, const char *device, int bit_index, bool value, uint32_t now_ms)
 ```
 
-#### `beginModuleBuf`
+#### `beginExtended`
 
 ```cpp
-Error slmp::highlevel::BitInWordWriteOperation::beginModuleBuf(SlmpClient &client, uint16_t slot, bool use_hg, uint32_t dev_no, int bit_index, bool value, uint32_t now_ms)
-```
-
-#### `beginLinkDirect`
-
-```cpp
-Error slmp::highlevel::BitInWordWriteOperation::beginLinkDirect(SlmpClient &client, uint8_t j_net, DeviceCode code, uint32_t dev_no, int bit_index, bool value, uint32_t now_ms)
+Error slmp::highlevel::BitInWordWriteOperation::beginExtended(SlmpClient &client, const ExtendedDeviceSpec &device, int bit_index, bool value, uint32_t now_ms)
 ```
 
 #### `update`
@@ -1915,6 +1967,22 @@ out Receives the decoded state and raw masked code. Operation result.
 
 Returns: Operation result.
 
+#### `readLatestSelfDiagnosisErrorCode`
+
+```cpp
+Error slmp::SlmpClient::readLatestSelfDiagnosisErrorCode(uint16_t &out)
+```
+
+Read the raw latest self-diagnosis error code from SD0.
+
+out Receives the unsigned 16-bit SD0 value. Operation result from the single ordinary Direct Read request.
+
+| Parameter | Description |
+| --- | --- |
+| `out` | Receives the unsigned 16-bit SD0 value. |
+
+Returns: Operation result from the single ordinary Direct Read request.
+
 #### `readWords`
 
 ```cpp
@@ -2153,13 +2221,69 @@ Error slmp::SlmpClient::writeRandomBits(const DeviceAddress *bit_devices, const 
 
 Perform random write of multiple bit devices.
 
+#### `readWordsExtended`
+
+```cpp
+Error slmp::SlmpClient::readWordsExtended(const ExtendedDeviceSpec &device, uint16_t points, uint16_t *values, size_t value_capacity)
+```
+
+Read contiguous words through one semantic qualified address.
+
+#### `writeWordsExtended`
+
+```cpp
+Error slmp::SlmpClient::writeWordsExtended(const ExtendedDeviceSpec &device, const uint16_t *values, size_t count)
+```
+
+Write contiguous words through one semantic qualified address.
+
+#### `readBitsExtended`
+
+```cpp
+Error slmp::SlmpClient::readBitsExtended(const ExtendedDeviceSpec &device, uint16_t points, bool *values, size_t value_capacity)
+```
+
+Read contiguous bits from a link-direct qualified address.
+
+#### `writeBitsExtended`
+
+```cpp
+Error slmp::SlmpClient::writeBitsExtended(const ExtendedDeviceSpec &device, const bool *values, size_t count)
+```
+
+Write contiguous bits to a link-direct qualified address.
+
+#### `readRandomExtended`
+
+```cpp
+Error slmp::SlmpClient::readRandomExtended(const ExtendedDeviceSpec *word_devices, size_t word_count, uint16_t *word_values, size_t word_value_capacity, const ExtendedDeviceSpec *dword_devices, size_t dword_count, uint32_t *dword_values, size_t dword_value_capacity)
+```
+
+Random read using extended device specs (module buffer or link direct).
+
+#### `writeRandomWordsExtended`
+
+```cpp
+Error slmp::SlmpClient::writeRandomWordsExtended(const ExtendedDeviceSpec *word_devices, const uint16_t *word_values, size_t word_count, const ExtendedDeviceSpec *dword_devices, const uint32_t *dword_values, size_t dword_count)
+```
+
+Random write words using extended device specs.
+
+#### `writeRandomBitsExtended`
+
+```cpp
+Error slmp::SlmpClient::writeRandomBitsExtended(const ExtendedDeviceSpec *bit_devices, const bool *bit_values, size_t bit_count)
+```
+
+Random write bits using extended device specs.
+
 #### `readRandomExt`
 
 ```cpp
 Error slmp::SlmpClient::readRandomExt(const ExtDeviceSpec *word_devices, size_t word_count, uint16_t *word_values, size_t word_value_capacity, const ExtDeviceSpec *dword_devices, size_t dword_count, uint32_t *dword_values, size_t dword_value_capacity)
 ```
 
-Random read using extended device specs (module buffer or link direct).
+Migration delegate to readRandomExtended.
 
 #### `writeRandomWordsExt`
 
@@ -2167,7 +2291,7 @@ Random read using extended device specs (module buffer or link direct).
 Error slmp::SlmpClient::writeRandomWordsExt(const ExtDeviceSpec *word_devices, const uint16_t *word_values, size_t word_count, const ExtDeviceSpec *dword_devices, const uint32_t *dword_values, size_t dword_count)
 ```
 
-Random write words using extended device specs.
+Migration delegate to writeRandomWordsExtended.
 
 #### `writeRandomBitsExt`
 
@@ -2175,7 +2299,7 @@ Random write words using extended device specs.
 Error slmp::SlmpClient::writeRandomBitsExt(const ExtDeviceSpec *bit_devices, const bool *bit_values, size_t bit_count)
 ```
 
-Random write bits using extended device specs.
+Migration delegate to writeRandomBitsExtended.
 
 #### `registerMonitorDevices`
 
@@ -2187,13 +2311,21 @@ Register devices for monitoring (command 0x0801).
 
 Register once, then call runMonitorCycle repeatedly to read current values without rebuilding the monitor list every cycle.
 
+#### `registerMonitorDevicesExtended`
+
+```cpp
+Error slmp::SlmpClient::registerMonitorDevicesExtended(const ExtendedDeviceSpec *word_devices, size_t word_count, const ExtendedDeviceSpec *dword_devices, size_t dword_count)
+```
+
+Register devices for monitoring using extended device specs (command 0x0801).
+
 #### `registerMonitorDevicesExt`
 
 ```cpp
 Error slmp::SlmpClient::registerMonitorDevicesExt(const ExtDeviceSpec *word_devices, size_t word_count, const ExtDeviceSpec *dword_devices, size_t dword_count)
 ```
 
-Register devices for monitoring using extended device specs (command 0x0801).
+Migration delegate to registerMonitorDevicesExtended.
 
 #### `runMonitorCycle`
 
@@ -2203,7 +2335,7 @@ Error slmp::SlmpClient::runMonitorCycle(uint16_t *word_values, size_t word_value
 
 Execute monitor cycle (command 0x0802).
 
-Returns values for the devices previously registered by registerMonitorDevices or registerMonitorDevicesExt. The combined count must be nonzero and within the active profile's monitor-registration limit. word_values Destination for registered word-device values. word_value_capacity Number of uint16_t elements available in word_values. word_count Expected registered word-device count. dword_values Destination for registered DWord-device values. dword_value_capacity Number of uint32_t elements available in dword_values. dword_count Expected registered DWord-device count.
+Returns values for the devices previously registered by registerMonitorDevices or registerMonitorDevicesExtended. The combined count must be nonzero and within the active profile's monitor-registration limit. word_values Destination for registered word-device values. word_value_capacity Number of uint16_t elements available in word_values. word_count Expected registered word-device count. dword_values Destination for registered DWord-device values. dword_value_capacity Number of uint32_t elements available in dword_values. dword_count Expected registered DWord-device count.
 
 | Parameter | Description |
 | --- | --- |
@@ -2420,13 +2552,69 @@ Error slmp::SlmpClient::beginWriteRandomBits(const DeviceAddress *bit_devices, c
 
 Start async WriteRandomBits.
 
+#### `beginReadWordsExtended`
+
+```cpp
+Error slmp::SlmpClient::beginReadWordsExtended(const ExtendedDeviceSpec &device, uint16_t points, uint16_t *values, size_t value_capacity, uint32_t now_ms)
+```
+
+Start async ReadWordsExtended.
+
+#### `beginWriteWordsExtended`
+
+```cpp
+Error slmp::SlmpClient::beginWriteWordsExtended(const ExtendedDeviceSpec &device, const uint16_t *values, size_t count, uint32_t now_ms)
+```
+
+Start async WriteWordsExtended.
+
+#### `beginReadBitsExtended`
+
+```cpp
+Error slmp::SlmpClient::beginReadBitsExtended(const ExtendedDeviceSpec &device, uint16_t points, bool *values, size_t value_capacity, uint32_t now_ms)
+```
+
+Start async ReadBitsExtended.
+
+#### `beginWriteBitsExtended`
+
+```cpp
+Error slmp::SlmpClient::beginWriteBitsExtended(const ExtendedDeviceSpec &device, const bool *values, size_t count, uint32_t now_ms)
+```
+
+Start async WriteBitsExtended.
+
+#### `beginReadRandomExtended`
+
+```cpp
+Error slmp::SlmpClient::beginReadRandomExtended(const ExtendedDeviceSpec *word_devices, size_t word_count, uint16_t *word_values, size_t word_value_capacity, const ExtendedDeviceSpec *dword_devices, size_t dword_count, uint32_t *dword_values, size_t dword_value_capacity, uint32_t now_ms)
+```
+
+Start async ReadRandomExtended.
+
+#### `beginWriteRandomWordsExtended`
+
+```cpp
+Error slmp::SlmpClient::beginWriteRandomWordsExtended(const ExtendedDeviceSpec *word_devices, const uint16_t *word_values, size_t word_count, const ExtendedDeviceSpec *dword_devices, const uint32_t *dword_values, size_t dword_count, uint32_t now_ms)
+```
+
+Start async WriteRandomWordsExtended.
+
+#### `beginWriteRandomBitsExtended`
+
+```cpp
+Error slmp::SlmpClient::beginWriteRandomBitsExtended(const ExtendedDeviceSpec *bit_devices, const bool *bit_values, size_t bit_count, uint32_t now_ms)
+```
+
+Start async WriteRandomBitsExtended.
+
 #### `beginReadRandomExt`
 
 ```cpp
 Error slmp::SlmpClient::beginReadRandomExt(const ExtDeviceSpec *word_devices, size_t word_count, uint16_t *word_values, size_t word_value_capacity, const ExtDeviceSpec *dword_devices, size_t dword_count, uint32_t *dword_values, size_t dword_value_capacity, uint32_t now_ms)
 ```
 
-Start async ReadRandomExt.
+Migration delegate to beginReadRandomExtended.
 
 #### `beginWriteRandomWordsExt`
 
@@ -2434,7 +2622,7 @@ Start async ReadRandomExt.
 Error slmp::SlmpClient::beginWriteRandomWordsExt(const ExtDeviceSpec *word_devices, const uint16_t *word_values, size_t word_count, const ExtDeviceSpec *dword_devices, const uint32_t *dword_values, size_t dword_count, uint32_t now_ms)
 ```
 
-Start async WriteRandomWordsExt.
+Migration delegate to beginWriteRandomWordsExtended.
 
 #### `beginWriteRandomBitsExt`
 
@@ -2442,7 +2630,7 @@ Start async WriteRandomWordsExt.
 Error slmp::SlmpClient::beginWriteRandomBitsExt(const ExtDeviceSpec *bit_devices, const bool *bit_values, size_t bit_count, uint32_t now_ms)
 ```
 
-Start async WriteRandomBitsExt.
+Migration delegate to beginWriteRandomBitsExtended.
 
 #### `beginRegisterMonitorDevices`
 
@@ -2452,13 +2640,21 @@ Error slmp::SlmpClient::beginRegisterMonitorDevices(const DeviceAddress *word_de
 
 Start async RegisterMonitorDevices.
 
+#### `beginRegisterMonitorDevicesExtended`
+
+```cpp
+Error slmp::SlmpClient::beginRegisterMonitorDevicesExtended(const ExtendedDeviceSpec *word_devices, size_t word_count, const ExtendedDeviceSpec *dword_devices, size_t dword_count, uint32_t now_ms)
+```
+
+Start async RegisterMonitorDevicesExtended.
+
 #### `beginRegisterMonitorDevicesExt`
 
 ```cpp
 Error slmp::SlmpClient::beginRegisterMonitorDevicesExt(const ExtDeviceSpec *word_devices, size_t word_count, const ExtDeviceSpec *dword_devices, size_t dword_count, uint32_t now_ms)
 ```
 
-Start async RegisterMonitorDevicesExt.
+Migration delegate to beginRegisterMonitorDevicesExtended.
 
 #### `beginRunMonitorCycle`
 
@@ -2628,255 +2824,6 @@ Error slmp::SlmpClient::readLstsStates(int head_no, int points, bool *out, size_
 ```
 
 Read contact states (LSTS) for long retentive timers.
-
-#### `readWordsModuleBuf`
-
-```cpp
-Error slmp::SlmpClient::readWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, uint16_t *out, size_t capacity)
-```
-
-Read words from qualified unit or CPU buffer memory.
-
-slot Qualified selector in hex (e.g. 3 for U3, 0x3E0 for U3E0). use_hg true only for CPU periodic buffer U3En&#92;HG (slot 0x3E0 through 0x3E3); false for Un&#92;G or U3En&#92;G. dev_no Device number (buffer memory address). points Number of words to read. out Output buffer. capacity Capacity of out buffer (in elements).
-
-| Parameter | Description |
-| --- | --- |
-| `slot` | Qualified selector in hex (e.g. 3 for U3, 0x3E0 for U3E0). |
-| `use_hg` | true only for CPU periodic buffer U3En&#92;HG (slot 0x3E0 through 0x3E3); false for Un&#92;G or U3En&#92;G. |
-| `dev_no` | Device number (buffer memory address). |
-| `points` | Number of words to read. |
-| `out` | Output buffer. |
-| `capacity` | Capacity of out buffer (in elements). |
-
-#### `beginReadWordsModuleBuf`
-
-```cpp
-Error slmp::SlmpClient::beginReadWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, uint16_t *out, size_t capacity, uint32_t now_ms)
-```
-
-Start async readWordsModuleBuf.
-
-#### `writeWordsModuleBuf`
-
-```cpp
-Error slmp::SlmpClient::writeWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const uint16_t *values, size_t count)
-```
-
-Write words to intelligent module buffer memory.
-
-#### `beginWriteWordsModuleBuf`
-
-```cpp
-Error slmp::SlmpClient::beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const uint16_t *values, size_t count, uint32_t now_ms)
-```
-
-Start async writeWordsModuleBuf.
-
-#### `readWordsLinkDirect`
-
-```cpp
-Error slmp::SlmpClient::readWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, uint16_t *out, size_t capacity)
-```
-
-Read words from a link direct device (CC-Link IE J&#92;device).
-
-j_net J-network number (0..255). code Device code. dev_no Device number. points Number of words to read. out Output buffer. capacity Capacity of out buffer (in elements).
-
-| Parameter | Description |
-| --- | --- |
-| `j_net` | J-network number (0..255). |
-| `code` | Device code. |
-| `dev_no` | Device number. |
-| `points` | Number of words to read. |
-| `out` | Output buffer. |
-| `capacity` | Capacity of out buffer (in elements). |
-
-#### `beginReadWordsLinkDirect`
-
-```cpp
-Error slmp::SlmpClient::beginReadWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, uint16_t *out, size_t capacity, uint32_t now_ms)
-```
-
-Start async readWordsLinkDirect.
-
-#### `writeWordsLinkDirect`
-
-```cpp
-Error slmp::SlmpClient::writeWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const uint16_t *values, size_t count)
-```
-
-Write words to a link direct device.
-
-#### `beginWriteWordsLinkDirect`
-
-```cpp
-Error slmp::SlmpClient::beginWriteWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const uint16_t *values, size_t count, uint32_t now_ms)
-```
-
-Start async writeWordsLinkDirect.
-
-#### `readBitsLinkDirect`
-
-```cpp
-Error slmp::SlmpClient::readBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, bool *out, size_t capacity)
-```
-
-Read bits from a link direct device (16-point units).
-
-#### `beginReadBitsLinkDirect`
-
-```cpp
-Error slmp::SlmpClient::beginReadBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, bool *out, size_t capacity, uint32_t now_ms)
-```
-
-Start async readBitsLinkDirect.
-
-#### `writeBitsLinkDirect`
-
-```cpp
-Error slmp::SlmpClient::writeBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const bool *values, size_t count)
-```
-
-Write bits to a link direct device (16-point units).
-
-#### `beginWriteBitsLinkDirect`
-
-```cpp
-Error slmp::SlmpClient::beginWriteBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const bool *values, size_t count, uint32_t now_ms)
-```
-
-Start async writeBitsLinkDirect.
-
-#### `readMemoryWords`
-
-```cpp
-Error slmp::SlmpClient::readMemoryWords(uint32_t head_address, uint16_t word_length, uint16_t *out, size_t capacity)
-```
-
-Read words from PLC memory (command 0x0613).
-
-head_address 32-bit starting memory address. word_length Number of words to read. out Output buffer. capacity Capacity of out buffer (in elements).
-
-| Parameter | Description |
-| --- | --- |
-| `head_address` | 32-bit starting memory address. |
-| `word_length` | Number of words to read. |
-| `out` | Output buffer. |
-| `capacity` | Capacity of out buffer (in elements). |
-
-#### `beginReadMemoryWords`
-
-```cpp
-Error slmp::SlmpClient::beginReadMemoryWords(uint32_t head_address, uint16_t word_length, uint16_t *out, size_t capacity, uint32_t now_ms)
-```
-
-Start async readMemoryWords.
-
-#### `writeMemoryWords`
-
-```cpp
-Error slmp::SlmpClient::writeMemoryWords(uint32_t head_address, const uint16_t *values, size_t count)
-```
-
-Write words to PLC memory (command 0x1613).
-
-#### `beginWriteMemoryWords`
-
-```cpp
-Error slmp::SlmpClient::beginWriteMemoryWords(uint32_t head_address, const uint16_t *values, size_t count, uint32_t now_ms)
-```
-
-Start async writeMemoryWords.
-
-#### `readExtendUnitBytes`
-
-```cpp
-Error slmp::SlmpClient::readExtendUnitBytes(uint32_t head_address, uint16_t byte_length, uint16_t module_no, uint8_t *out, size_t capacity)
-```
-
-Read raw bytes from an extend unit (command 0x0601).
-
-head_address 32-bit starting address. byte_length Number of bytes to read. module_no Configured Extend Unit module I/O number. out Output buffer. capacity Capacity of out buffer in bytes.
-
-| Parameter | Description |
-| --- | --- |
-| `head_address` | 32-bit starting address. |
-| `byte_length` | Number of bytes to read. |
-| `module_no` | Configured Extend Unit module I/O number. |
-| `out` | Output buffer. |
-| `capacity` | Capacity of out buffer in bytes. |
-
-#### `beginReadExtendUnitBytes`
-
-```cpp
-Error slmp::SlmpClient::beginReadExtendUnitBytes(uint32_t head_address, uint16_t byte_length, uint16_t module_no, uint8_t *out, size_t capacity, uint32_t now_ms)
-```
-
-Start async readExtendUnitBytes.
-
-#### `readExtendUnitWords`
-
-```cpp
-Error slmp::SlmpClient::readExtendUnitWords(uint32_t head_address, uint16_t word_length, uint16_t module_no, uint16_t *out, size_t capacity)
-```
-
-Read words from an extend unit (command 0x0601).
-
-#### `readExtendUnitWord`
-
-```cpp
-Error slmp::SlmpClient::readExtendUnitWord(uint32_t head_address, uint16_t module_no, uint16_t &value)
-```
-
-Read single word from an extend unit.
-
-#### `readExtendUnitDWord`
-
-```cpp
-Error slmp::SlmpClient::readExtendUnitDWord(uint32_t head_address, uint16_t module_no, uint32_t &value)
-```
-
-Read single DWord (2 words, little-endian) from an extend unit.
-
-#### `writeExtendUnitBytes`
-
-```cpp
-Error slmp::SlmpClient::writeExtendUnitBytes(uint32_t head_address, uint16_t module_no, const uint8_t *data, size_t byte_length)
-```
-
-Write raw bytes to an extend unit (command 0x1601).
-
-#### `beginWriteExtendUnitBytes`
-
-```cpp
-Error slmp::SlmpClient::beginWriteExtendUnitBytes(uint32_t head_address, uint16_t module_no, const uint8_t *data, size_t byte_length, uint32_t now_ms)
-```
-
-Start async writeExtendUnitBytes.
-
-#### `writeExtendUnitWords`
-
-```cpp
-Error slmp::SlmpClient::writeExtendUnitWords(uint32_t head_address, uint16_t module_no, const uint16_t *values, size_t count)
-```
-
-Write words to an extend unit (command 0x1601).
-
-#### `writeExtendUnitWord`
-
-```cpp
-Error slmp::SlmpClient::writeExtendUnitWord(uint32_t head_address, uint16_t module_no, uint16_t value)
-```
-
-Write single word to an extend unit.
-
-#### `writeExtendUnitDWord`
-
-```cpp
-Error slmp::SlmpClient::writeExtendUnitDWord(uint32_t head_address, uint16_t module_no, uint32_t value)
-```
-
-Write single DWord (2 words, little-endian) to an extend unit.
 
 #### `readArrayLabels`
 
@@ -4102,9 +4049,9 @@ uint16_t slmp::LabelRandomWritePoint::data_bytes
 
 Positive, even byte length
 
-### Struct `slmp::ExtDeviceSpec`
+### Struct `slmp::ExtendedDeviceSpec`
 
-Extended device address for Ext variants (readRandomExt, etc.).
+Semantic qualified address for Extended Device operations.
 
 Represents a unit buffer (Un&#92;G), CPU buffer (U3En&#92;G), CPU periodic buffer (U3En&#92;HG, where n is 0 through 3), or link direct (Jn&#92;device) target. Use the static factory methods to construct.
 
@@ -4122,19 +4069,19 @@ Represents a unit buffer (Un&#92;G), CPU buffer (U3En&#92;G), CPU periodic buffe
 #### `kind`
 
 ```cpp
-enum slmp::ExtDeviceSpec::Kind slmp::ExtDeviceSpec::kind
+enum slmp::ExtendedDeviceSpec::Kind slmp::ExtendedDeviceSpec::kind
 ```
 
 #### `mod`
 
 ```cpp
-ModuleBufferAddress slmp::ExtDeviceSpec::mod
+ModuleBufferAddress slmp::ExtendedDeviceSpec::mod
 ```
 
 #### `link`
 
 ```cpp
-LinkDirectAddress slmp::ExtDeviceSpec::link
+LinkDirectAddress slmp::ExtendedDeviceSpec::link
 ```
 
 #### Member Functions
@@ -4142,7 +4089,7 @@ LinkDirectAddress slmp::ExtDeviceSpec::link
 #### `moduleBuf`
 
 ```cpp
-static ExtDeviceSpec slmp::ExtDeviceSpec::moduleBuf(uint16_t slot, bool use_hg, uint32_t dev_no) noexcept
+static ExtendedDeviceSpec slmp::ExtendedDeviceSpec::moduleBuf(uint16_t slot, bool use_hg, uint32_t dev_no) noexcept
 ```
 
 Construct a unit/CPU buffer device (Un&#92;G, U3En&#92;G, or U3En&#92;HG).
@@ -4152,53 +4099,53 @@ HG requires n from 0 through 3.
 #### `linkDirect`
 
 ```cpp
-static ExtDeviceSpec slmp::ExtDeviceSpec::linkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no) noexcept
+static ExtendedDeviceSpec slmp::ExtendedDeviceSpec::linkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no) noexcept
 ```
 
 Construct a link direct device (J&#92;device).
 
-### Struct `slmp::ExtDeviceSpec::ModuleBufferAddress`
+### Struct `slmp::ExtendedDeviceSpec::ModuleBufferAddress`
 
 #### Fields
 
 #### `slot`
 
 ```cpp
-uint16_t slmp::ExtDeviceSpec::ModuleBufferAddress::slot
+uint16_t slmp::ExtendedDeviceSpec::ModuleBufferAddress::slot
 ```
 
 #### `use_hg`
 
 ```cpp
-bool slmp::ExtDeviceSpec::ModuleBufferAddress::use_hg
+bool slmp::ExtendedDeviceSpec::ModuleBufferAddress::use_hg
 ```
 
 #### `dev_no`
 
 ```cpp
-uint32_t slmp::ExtDeviceSpec::ModuleBufferAddress::dev_no
+uint32_t slmp::ExtendedDeviceSpec::ModuleBufferAddress::dev_no
 ```
 
-### Struct `slmp::ExtDeviceSpec::LinkDirectAddress`
+### Struct `slmp::ExtendedDeviceSpec::LinkDirectAddress`
 
 #### Fields
 
 #### `j_net`
 
 ```cpp
-uint8_t slmp::ExtDeviceSpec::LinkDirectAddress::j_net
+uint8_t slmp::ExtendedDeviceSpec::LinkDirectAddress::j_net
 ```
 
 #### `code`
 
 ```cpp
-DeviceCode slmp::ExtDeviceSpec::LinkDirectAddress::code
+DeviceCode slmp::ExtendedDeviceSpec::LinkDirectAddress::code
 ```
 
 #### `dev_no`
 
 ```cpp
-uint32_t slmp::ExtDeviceSpec::LinkDirectAddress::dev_no
+uint32_t slmp::ExtendedDeviceSpec::LinkDirectAddress::dev_no
 ```
 
 ### Struct `slmp::TargetAddress`
@@ -4347,10 +4294,6 @@ Lower 4-bit masked status code from SD203
 | `WriteWordsLinkDirect` | Link direct write words, sub 0x0080 |
 | `ReadLinkDirectBits` | Link direct read bits, sub 0x0081 |
 | `WriteBitsLinkDirect` | Link direct write bits, sub 0x0081 |
-| `ReadMemoryWords` | Memory read (0x0613) |
-| `WriteMemoryWords` | Memory write (0x1613) |
-| `ReadExtendUnitBytes` | Extend unit read (0x0601) |
-| `WriteExtendUnitBytes` | Extend unit write (0x1601) |
 | `ReadArrayLabels` | Label array read (0x041A) |
 | `WriteArrayLabels` | Label array write (0x141A) |
 | `ReadRandomLabels` | Label random read (0x041C) |

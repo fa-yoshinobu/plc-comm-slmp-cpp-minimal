@@ -17,7 +17,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-09-03
+
+- Release: Bumped Arduino and PlatformIO package metadata to `5.2.0` for the approved high-level API overhaul.
+- Library: Added canonical `parseDeviceAddress`, `formatDeviceAddress`, and `normalizeDeviceAddress` utilities for unqualified direct devices such as `D100` and `X10`; typed/bit expressions remain exclusively in the existing `AddressSpec` utilities, and qualified routes remain `ExtendedDeviceSpec` values.
+- Library: Added semantic `readWordsExtended`, `writeWordsExtended`, `readBitsExtended`, and `writeBitsExtended` synchronous/asynchronous APIs for typed module-buffer and link-direct `ExtendedDeviceSpec` routes, plus `writeBitInWordExtended` and `BitInWordWriteOperation::beginExtended`.
+- Library: Made `ExtendedDeviceSpec` and the four `...Extended` random/monitor method pairs canonical. `ExtDeviceSpec` remains the same-type migration alias, and the former `...Ext` method pairs directly delegate without changing validation, results, or wire behavior.
+- Library: Added `SlmpClient::readLatestSelfDiagnosisErrorCode(uint16_t&)`, which returns the raw unsigned `SD0` Word from exactly one ordinary Direct Read request.
+- Tests: Added semantic qualified-route, canonical/migration frame parity, unit-mismatch pre-send rejection, and `SD0` one-request coverage.
+- Docs: Updated qualified-route examples and migration guidance to use only the canonical semantic Extended Device API.
 - Docs: Corrected qualified CPU-buffer notation in the public header, Usage Guide, and generated API reference: CPU buffer memory uses `U3En\G` and CPU periodic buffer memory uses only `U3En\HG` with `n` from `0` through `3`; `Un\HG` is not a valid general module form.
+
+### BREAKING
+
+- Library: Removed the six raw module-buffer and ten raw link-direct public APIs. Callers now pass one `ExtendedDeviceSpec` to the corresponding Extended Word, Bit, or bit-in-word entry; no raw route-field compatibility aliases remain.
+- Library: Removed the fourteen unused Memory / Extend Unit public methods for commands `0x0601`, `0x0613`, `0x1601`, and `0x1613` without aliases or replacements.
 
 ## [5.1.0] - 2026-08-27
 

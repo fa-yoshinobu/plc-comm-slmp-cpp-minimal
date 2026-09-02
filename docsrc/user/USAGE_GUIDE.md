@@ -147,16 +147,16 @@ CPU buffer memory uses `U3En\G...` and CPU periodic buffer memory uses
 
 ## Extended device access
 
-`G`, `HG`, and `J` devices are not normal standalone addresses. The C++ high-level
-facade is for normal device strings such as `D100:U`; use the low-level
-`slmp::SlmpClient` APIs for extended device routes.
+`G`, `HG`, and `J` devices are not normal standalone addresses. Represent each
+qualified route with one `slmp::ExtendedDeviceSpec` and pass it to the
+`...Extended` APIs.
 
-| Address form | Low-level call shape |
+| Address form | Semantic address and operation |
 | --- | --- |
-| `U3\G100` | `readWordsModuleBuf(3, false, 100, ...)` |
-| `U3E0\HG0` | `readWordsModuleBuf(0x03E0, true, 0, ...)` |
-| `J2\SW10` | `readWordsLinkDirect(2, slmp::DeviceCode::SW, 0x10, ...)` |
-| `J1\X10` | `readBitsLinkDirect(1, slmp::DeviceCode::X, 0x10, ...)` |
+| `U3\G100` | `readWordsExtended(ExtendedDeviceSpec::moduleBuf(3, false, 100), ...)` |
+| `U3E0\HG0` | `readWordsExtended(ExtendedDeviceSpec::moduleBuf(0x03E0, true, 0), ...)` |
+| `J2\SW10` | `readWordsExtended(ExtendedDeviceSpec::linkDirect(2, DeviceCode::SW, 0x10), ...)` |
+| `J1\X10` | `readBitsExtended(ExtendedDeviceSpec::linkDirect(1, DeviceCode::X, 0x10), ...)` |
 
 The selected PLC profile and the actual PLC configuration still decide whether
 the route is accepted.
@@ -169,15 +169,17 @@ module state, and reconcile it under an explicit test policy.
 
 ```cpp
 uint16_t originalModuleWords[4] = {};
+const slmp::ExtendedDeviceSpec moduleBuffer =
+    slmp::ExtendedDeviceSpec::moduleBuf(3, false, 100);
 const slmp::Error moduleReadErr =
-    plc.readWordsModuleBuf(3, false, 100, 4, originalModuleWords, 4);
+    plc.readWordsExtended(moduleBuffer, 4, originalModuleWords, 4);
 if (moduleReadErr == slmp::Error::Ok) {
     const uint16_t moduleWrite[] = {1, 2, 3, 4};
     const slmp::Error moduleWriteErr =
-        plc.writeWordsModuleBuf(3, false, 100, moduleWrite, 4);
+        plc.writeWordsExtended(moduleBuffer, moduleWrite, 4);
     if (moduleWriteErr == slmp::Error::Ok) {
         const slmp::Error restoreErr =
-            plc.writeWordsModuleBuf(3, false, 100, originalModuleWords, 4);
+            plc.writeWordsExtended(moduleBuffer, originalModuleWords, 4);
         if (restoreErr == slmp::Error::OutcomeUnknown) {
             // The restore may have taken effect. Inspect and reconcile the buffer manually.
         } else if (restoreErr != slmp::Error::Ok) {
@@ -192,38 +194,35 @@ if (moduleReadErr == slmp::Error::Ok) {
     // Report the original-value read failure; no write was attempted.
 }
 
-uint16_t extendUnitWords[2] = {};
-const slmp::Error extendReadErr =
-    plc.readExtendUnitWords(0, 2, slmp::module_io::MultipleCpu1, extendUnitWords, 2);
-if (extendReadErr != slmp::Error::Ok) {
-    // Report the read failure.
-}
-
 uint16_t linkWords[1] = {};
+const slmp::ExtendedDeviceSpec linkWord =
+    slmp::ExtendedDeviceSpec::linkDirect(2, slmp::DeviceCode::SW, 0x10);
 const slmp::Error linkWordReadErr =
-    plc.readWordsLinkDirect(2, slmp::DeviceCode::SW, 0x10, 1, linkWords, 1);
+    plc.readWordsExtended(linkWord, 1, linkWords, 1);
 if (linkWordReadErr != slmp::Error::Ok) {
     // Report the read failure.
 }
 
 bool linkBits[16] = {};
+const slmp::ExtendedDeviceSpec linkBit =
+    slmp::ExtendedDeviceSpec::linkDirect(1, slmp::DeviceCode::X, 0x10);
 const slmp::Error linkBitReadErr =
-    plc.readBitsLinkDirect(1, slmp::DeviceCode::X, 0x10, 16, linkBits, 16);
+    plc.readBitsExtended(linkBit, 16, linkBits, 16);
 if (linkBitReadErr != slmp::Error::Ok) {
     // Report the read failure.
 }
 ```
 
-For extended random access, build `slmp::ExtDeviceSpec` entries:
+For extended random access, reuse `slmp::ExtendedDeviceSpec` entries:
 
 ```cpp
-const slmp::ExtDeviceSpec wordDevices[] = {
-    slmp::ExtDeviceSpec::moduleBuf(3, false, 100),
-    slmp::ExtDeviceSpec::linkDirect(2, slmp::DeviceCode::SW, 0x10),
+const slmp::ExtendedDeviceSpec wordDevices[] = {
+    slmp::ExtendedDeviceSpec::moduleBuf(3, false, 100),
+    slmp::ExtendedDeviceSpec::linkDirect(2, slmp::DeviceCode::SW, 0x10),
 };
 uint16_t values[2] = {};
 const slmp::Error randomExtReadErr =
-    plc.readRandomExt(wordDevices, 2, values, 2, nullptr, 0, nullptr, 0);
+    plc.readRandomExtended(wordDevices, 2, values, 2, nullptr, 0, nullptr, 0);
 if (randomExtReadErr != slmp::Error::Ok) {
     // Report the read failure.
 }
@@ -249,6 +248,13 @@ record the diagnostic state first and check its result explicitly. An
 automatically.
 
 ```cpp
+uint16_t latestSelfDiagnosisErrorCode = 0;
+const slmp::Error diagnosisErr =
+    plc.readLatestSelfDiagnosisErrorCode(latestSelfDiagnosisErrorCode);
+if (diagnosisErr != slmp::Error::Ok) {
+    // Report the SD0 read failure. The helper does not classify or clear it.
+}
+
 const slmp::DeviceAddress words[] = {slmp::dev::D(kProfile, slmp::dev::dec(120))};
 const slmp::DeviceAddress dwords[] = {slmp::dev::D(kProfile, slmp::dev::dec(200))};
 const slmp::Error registerErr = plc.registerMonitorDevices(words, 1, dwords, 1);
@@ -847,6 +853,16 @@ can therefore reject a plan that compiled for the profile default.
 
 ## Address reference table
 
+Use the direct-device utilities when the value contains only a device code and
+number. `parseDeviceAddress`, `formatDeviceAddress`, and
+`normalizeDeviceAddress` round-trip inputs such as `D100` and `X10` as a
+profile-bound `DeviceAddress`. They reject dtype/bit expressions and qualified
+routes.
+
+Use `parseAddressSpec`, `formatAddressSpec`, and `normalizeAddress` for typed or
+bit-selected expressions such as `D100:U` and `D50.A`. These APIs return or
+consume `AddressSpec`; they do not accept a bare direct-device expression.
+
 | Form | Meaning | Example |
 | --- | --- | --- |
 | `:U` | Unsigned 16-bit word. | `D100:U` |
@@ -860,9 +876,9 @@ can therefore reject a plan that compiled for the profile default.
 Named addresses used with `readTyped(address)`, `readNamed`, `writeNamed`, and `Poller` must include the intended type, for example `D100:U` or `M1000:BIT`.
 
 The module-buffer route names only word-addressable `G` and `HG`. Use
-`readWordsModuleBuf` and `writeWordsModuleBuf`; there is no module-buffer bit
-API. Qualified `G/HG` entries are likewise invalid in Extended Random bit
-writes.
+`readWordsExtended` and `writeWordsExtended`; module-buffer continuous-bit
+access is not supported. Qualified `G/HG` entries are likewise invalid in
+Extended Random bit writes.
 
 ## Label data lengths
 
@@ -892,9 +908,9 @@ All low-level request methods and named operations are single-request APIs and
 never aggregate or split work. An application that intentionally issues
 multiple requests owns their order, coherence, errors, and any
 `OutcomeUnknown` result. `writeBitInWord` explicitly performs a read followed
-by a write for a direct word. `writeBitInWordModuleBuf` and
-`writeBitInWordLinkDirect` provide the same contract for immutable U-qualified
-module-buffer and J-qualified link-direct word routes. Address-form `writeTyped` uses that same two-request behavior when
+by a write for a direct word. `writeBitInWordExtended` provides the same
+contract for immutable U-qualified module-buffer and J-qualified link-direct
+word routes. Address-form `writeTyped` uses that same two-request behavior when
 its address contains `.bit`; its other address forms remain single-request.
 The canonical high-level contiguous helpers are `readWordsSingleRequest`,
 `writeWordsSingleRequest`, `readBitsSingleRequest`, and

@@ -321,7 +321,7 @@ struct DeviceBlockWrite {
  * Device families exposed here match the generic direct-access helpers in
  * @ref SlmpClient. Qualified unit-buffer `Un\\G`, CPU-buffer `U3En\\G`, CPU
  * periodic-buffer `U3En\\HG` (n = 0..3), and link-direct `Jn\\device` forms use
- * @ref ExtDeviceSpec instead of these factory helpers.
+ * @ref ExtendedDeviceSpec instead of these factory helpers.
  */
 namespace dev {
 
@@ -568,15 +568,15 @@ struct LabelRandomWritePoint {
 };
 
 /**
- * @struct ExtDeviceSpec
- * @brief Extended device address for Ext variants (readRandomExt, etc.).
+ * @struct ExtendedDeviceSpec
+ * @brief Semantic qualified address for Extended Device operations.
  *
  * Represents a unit buffer (`Un&#92;G`), CPU buffer (`U3En&#92;G`), CPU
  * periodic buffer (`U3En&#92;HG`, where n is 0 through 3), or link direct
  * (`Jn&#92;device`) target.
  * Use the static factory methods to construct.
  */
-struct ExtDeviceSpec {
+struct ExtendedDeviceSpec {
     struct ModuleBufferAddress {
         uint16_t slot;
         bool use_hg;
@@ -599,14 +599,17 @@ struct ExtDeviceSpec {
      *
      * HG requires n from 0 through 3.
      */
-    static inline ExtDeviceSpec moduleBuf(uint16_t slot, bool use_hg, uint32_t dev_no) noexcept {
-        ExtDeviceSpec s{}; s.kind = Kind::ModuleBuf; s.mod.slot = slot; s.mod.use_hg = use_hg; s.mod.dev_no = dev_no; return s;
+    static inline ExtendedDeviceSpec moduleBuf(uint16_t slot, bool use_hg, uint32_t dev_no) noexcept {
+        ExtendedDeviceSpec s{}; s.kind = Kind::ModuleBuf; s.mod.slot = slot; s.mod.use_hg = use_hg; s.mod.dev_no = dev_no; return s;
     }
     /** @brief Construct a link direct device (`J&#92;device`). */
-    static inline ExtDeviceSpec linkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no) noexcept {
-        ExtDeviceSpec s{}; s.kind = Kind::LinkDirect; s.link.j_net = j_net; s.link.code = code; s.link.dev_no = dev_no; return s;
+    static inline ExtendedDeviceSpec linkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no) noexcept {
+        ExtendedDeviceSpec s{}; s.kind = Kind::LinkDirect; s.link.j_net = j_net; s.link.code = code; s.link.dev_no = dev_no; return s;
     }
 };
+
+/** @brief Migration alias for @ref ExtendedDeviceSpec. */
+using ExtDeviceSpec = ExtendedDeviceSpec;
 
 /** @} */ // end of SLMP_Devices
 
@@ -957,6 +960,12 @@ class SlmpClient {
      * @return Operation result.
      */
     Error readCpuOperationState(CpuOperationState& out);
+    /**
+     * @brief Read the raw latest self-diagnosis error code from SD0.
+     * @param out Receives the unsigned 16-bit SD0 value.
+     * @return Operation result from the single ordinary Direct Read request.
+     */
+    Error readLatestSelfDiagnosisErrorCode(uint16_t& out);
     /** 
      * @brief Read contiguous word devices.
      * @param device Start address.
@@ -1076,22 +1085,82 @@ class SlmpClient {
     /** @brief Perform random write of multiple bit devices. */
     Error writeRandomBits(const DeviceAddress* bit_devices, const bool* bit_values, size_t bit_count);
 
-    // --- Extended random read / write (Extended Device: module buffer or link direct) ---
+    // --- Extended Device operations (module buffer or link direct) ---
+
+    /** @brief Read contiguous words through one semantic qualified address. */
+    Error readWordsExtended(
+        const ExtendedDeviceSpec& device,
+        uint16_t points,
+        uint16_t* values,
+        size_t value_capacity
+    );
+    /** @brief Write contiguous words through one semantic qualified address. */
+    Error writeWordsExtended(
+        const ExtendedDeviceSpec& device,
+        const uint16_t* values,
+        size_t count
+    );
+    /** @brief Read contiguous bits from a link-direct qualified address. */
+    Error readBitsExtended(
+        const ExtendedDeviceSpec& device,
+        uint16_t points,
+        bool* values,
+        size_t value_capacity
+    );
+    /** @brief Write contiguous bits to a link-direct qualified address. */
+    Error writeBitsExtended(
+        const ExtendedDeviceSpec& device,
+        const bool* values,
+        size_t count
+    );
 
     /** @brief Random read using extended device specs (module buffer or link direct). */
+    Error readRandomExtended(
+        const ExtendedDeviceSpec* word_devices, size_t word_count,
+        uint16_t* word_values, size_t word_value_capacity,
+        const ExtendedDeviceSpec* dword_devices, size_t dword_count,
+        uint32_t* dword_values, size_t dword_value_capacity
+    );
+    /** @brief Random write words using extended device specs. */
+    Error writeRandomWordsExtended(
+        const ExtendedDeviceSpec* word_devices, const uint16_t* word_values, size_t word_count,
+        const ExtendedDeviceSpec* dword_devices, const uint32_t* dword_values, size_t dword_count
+    );
+    /** @brief Random write bits using extended device specs. */
+    Error writeRandomBitsExtended(
+        const ExtendedDeviceSpec* bit_devices,
+        const bool* bit_values,
+        size_t bit_count
+    );
+
+    /** @brief Migration delegate to @ref readRandomExtended. */
     Error readRandomExt(
         const ExtDeviceSpec* word_devices, size_t word_count,
         uint16_t* word_values, size_t word_value_capacity,
         const ExtDeviceSpec* dword_devices, size_t dword_count,
         uint32_t* dword_values, size_t dword_value_capacity
-    );
-    /** @brief Random write words using extended device specs. */
+    ) {
+        return readRandomExtended(
+            word_devices, word_count, word_values, word_value_capacity,
+            dword_devices, dword_count, dword_values, dword_value_capacity);
+    }
+    /** @brief Migration delegate to @ref writeRandomWordsExtended. */
     Error writeRandomWordsExt(
         const ExtDeviceSpec* word_devices, const uint16_t* word_values, size_t word_count,
         const ExtDeviceSpec* dword_devices, const uint32_t* dword_values, size_t dword_count
-    );
-    /** @brief Random write bits using extended device specs. */
-    Error writeRandomBitsExt(const ExtDeviceSpec* bit_devices, const bool* bit_values, size_t bit_count);
+    ) {
+        return writeRandomWordsExtended(
+            word_devices, word_values, word_count,
+            dword_devices, dword_values, dword_count);
+    }
+    /** @brief Migration delegate to @ref writeRandomBitsExtended. */
+    Error writeRandomBitsExt(
+        const ExtDeviceSpec* bit_devices,
+        const bool* bit_values,
+        size_t bit_count
+    ) {
+        return writeRandomBitsExtended(bit_devices, bit_values, bit_count);
+    }
 
     // --- Monitor (0x0801 / 0x0802) ---
 
@@ -1106,15 +1175,23 @@ class SlmpClient {
         const DeviceAddress* dword_devices, size_t dword_count
     );
     /** @brief Register devices for monitoring using extended device specs (command 0x0801). */
+    Error registerMonitorDevicesExtended(
+        const ExtendedDeviceSpec* word_devices, size_t word_count,
+        const ExtendedDeviceSpec* dword_devices, size_t dword_count
+    );
+    /** @brief Migration delegate to @ref registerMonitorDevicesExtended. */
     Error registerMonitorDevicesExt(
         const ExtDeviceSpec* word_devices, size_t word_count,
         const ExtDeviceSpec* dword_devices, size_t dword_count
-    );
+    ) {
+        return registerMonitorDevicesExtended(
+            word_devices, word_count, dword_devices, dword_count);
+    }
     /**
      * @brief Execute monitor cycle (command 0x0802).
      *
      * Returns values for the devices previously registered by
-     * @ref registerMonitorDevices or @ref registerMonitorDevicesExt.
+     * @ref registerMonitorDevices or @ref registerMonitorDevicesExtended.
      * The combined count must be nonzero and within the active profile's
      * monitor-registration limit.
      * @param word_values Destination for registered word-device values.
@@ -1243,34 +1320,109 @@ class SlmpClient {
     );
     /** @brief Start async WriteRandomBits. */
     Error beginWriteRandomBits(const DeviceAddress* bit_devices, const bool* bit_values, size_t bit_count, uint32_t now_ms);
-    /** @brief Start async ReadRandomExt. */
+    /** @brief Start async ReadWordsExtended. */
+    Error beginReadWordsExtended(
+        const ExtendedDeviceSpec& device,
+        uint16_t points,
+        uint16_t* values,
+        size_t value_capacity,
+        uint32_t now_ms
+    );
+    /** @brief Start async WriteWordsExtended. */
+    Error beginWriteWordsExtended(
+        const ExtendedDeviceSpec& device,
+        const uint16_t* values,
+        size_t count,
+        uint32_t now_ms
+    );
+    /** @brief Start async ReadBitsExtended. */
+    Error beginReadBitsExtended(
+        const ExtendedDeviceSpec& device,
+        uint16_t points,
+        bool* values,
+        size_t value_capacity,
+        uint32_t now_ms
+    );
+    /** @brief Start async WriteBitsExtended. */
+    Error beginWriteBitsExtended(
+        const ExtendedDeviceSpec& device,
+        const bool* values,
+        size_t count,
+        uint32_t now_ms
+    );
+    /** @brief Start async ReadRandomExtended. */
+    Error beginReadRandomExtended(
+        const ExtendedDeviceSpec* word_devices, size_t word_count,
+        uint16_t* word_values, size_t word_value_capacity,
+        const ExtendedDeviceSpec* dword_devices, size_t dword_count,
+        uint32_t* dword_values, size_t dword_value_capacity,
+        uint32_t now_ms
+    );
+    /** @brief Start async WriteRandomWordsExtended. */
+    Error beginWriteRandomWordsExtended(
+        const ExtendedDeviceSpec* word_devices, const uint16_t* word_values, size_t word_count,
+        const ExtendedDeviceSpec* dword_devices, const uint32_t* dword_values, size_t dword_count,
+        uint32_t now_ms
+    );
+    /** @brief Start async WriteRandomBitsExtended. */
+    Error beginWriteRandomBitsExtended(
+        const ExtendedDeviceSpec* bit_devices,
+        const bool* bit_values,
+        size_t bit_count,
+        uint32_t now_ms
+    );
+    /** @brief Migration delegate to @ref beginReadRandomExtended. */
     Error beginReadRandomExt(
         const ExtDeviceSpec* word_devices, size_t word_count,
         uint16_t* word_values, size_t word_value_capacity,
         const ExtDeviceSpec* dword_devices, size_t dword_count,
         uint32_t* dword_values, size_t dword_value_capacity,
         uint32_t now_ms
-    );
-    /** @brief Start async WriteRandomWordsExt. */
+    ) {
+        return beginReadRandomExtended(
+            word_devices, word_count, word_values, word_value_capacity,
+            dword_devices, dword_count, dword_values, dword_value_capacity, now_ms);
+    }
+    /** @brief Migration delegate to @ref beginWriteRandomWordsExtended. */
     Error beginWriteRandomWordsExt(
         const ExtDeviceSpec* word_devices, const uint16_t* word_values, size_t word_count,
         const ExtDeviceSpec* dword_devices, const uint32_t* dword_values, size_t dword_count,
         uint32_t now_ms
-    );
-    /** @brief Start async WriteRandomBitsExt. */
-    Error beginWriteRandomBitsExt(const ExtDeviceSpec* bit_devices, const bool* bit_values, size_t bit_count, uint32_t now_ms);
+    ) {
+        return beginWriteRandomWordsExtended(
+            word_devices, word_values, word_count,
+            dword_devices, dword_values, dword_count, now_ms);
+    }
+    /** @brief Migration delegate to @ref beginWriteRandomBitsExtended. */
+    Error beginWriteRandomBitsExt(
+        const ExtDeviceSpec* bit_devices,
+        const bool* bit_values,
+        size_t bit_count,
+        uint32_t now_ms
+    ) {
+        return beginWriteRandomBitsExtended(bit_devices, bit_values, bit_count, now_ms);
+    }
     /** @brief Start async RegisterMonitorDevices. */
     Error beginRegisterMonitorDevices(
         const DeviceAddress* word_devices, size_t word_count,
         const DeviceAddress* dword_devices, size_t dword_count,
         uint32_t now_ms
     );
-    /** @brief Start async RegisterMonitorDevicesExt. */
+    /** @brief Start async RegisterMonitorDevicesExtended. */
+    Error beginRegisterMonitorDevicesExtended(
+        const ExtendedDeviceSpec* word_devices, size_t word_count,
+        const ExtendedDeviceSpec* dword_devices, size_t dword_count,
+        uint32_t now_ms
+    );
+    /** @brief Migration delegate to @ref beginRegisterMonitorDevicesExtended. */
     Error beginRegisterMonitorDevicesExt(
         const ExtDeviceSpec* word_devices, size_t word_count,
         const ExtDeviceSpec* dword_devices, size_t dword_count,
         uint32_t now_ms
-    );
+    ) {
+        return beginRegisterMonitorDevicesExtended(
+            word_devices, word_count, dword_devices, dword_count, now_ms);
+    }
     /** @brief Start async RunMonitorCycle. */
     Error beginRunMonitorCycle(
         uint16_t* word_values, size_t word_value_capacity, uint16_t word_count,
@@ -1353,98 +1505,6 @@ class SlmpClient {
     Error readLstcStates(int head_no, int points, bool* out, size_t capacity);
     /** @brief Read contact states (LSTS) for long retentive timers. */
     Error readLstsStates(int head_no, int points, bool* out, size_t capacity);
-
-    // --- Qualified Buffer (unit Un\G; CPU U3En\G or U3En\HG, command 0x0401 sub 0x0080/0x0082) ---
-
-    /**
-     * @brief Read words from qualified unit or CPU buffer memory.
-     * @param slot Qualified selector in hex (e.g. 3 for U3, 0x3E0 for U3E0).
-     * @param use_hg true only for CPU periodic buffer `U3En&#92;HG` (slot 0x3E0 through 0x3E3); false for `Un&#92;G` or `U3En&#92;G`.
-     * @param dev_no Device number (buffer memory address).
-     * @param points Number of words to read.
-     * @param out Output buffer.
-     * @param capacity Capacity of out buffer (in elements).
-     */
-    Error readWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity);
-    /** @brief Start async readWordsModuleBuf. */
-    Error beginReadWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity, uint32_t now_ms);
-    /** @brief Write words to intelligent module buffer memory. */
-    Error writeWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const uint16_t* values, size_t count);
-    /** @brief Start async writeWordsModuleBuf. */
-    Error beginWriteWordsModuleBuf(uint16_t slot, bool use_hg, uint32_t dev_no, const uint16_t* values, size_t count, uint32_t now_ms);
-    // --- Link Direct Device (CC-Link IE J/device, command 0x0401 sub 0x0080/0x0081) ---
-
-    /**
-     * @brief Read words from a link direct device (CC-Link IE `J&#92;device`).
-     * @param j_net J-network number (0..255).
-     * @param code Device code.
-     * @param dev_no Device number.
-     * @param points Number of words to read.
-     * @param out Output buffer.
-     * @param capacity Capacity of out buffer (in elements).
-     */
-    Error readWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity);
-    /** @brief Start async readWordsLinkDirect. */
-    Error beginReadWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, uint16_t* out, size_t capacity, uint32_t now_ms);
-    /** @brief Write words to a link direct device. */
-    Error writeWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const uint16_t* values, size_t count);
-    /** @brief Start async writeWordsLinkDirect. */
-    Error beginWriteWordsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const uint16_t* values, size_t count, uint32_t now_ms);
-    /** @brief Read bits from a link direct device (16-point units). */
-    Error readBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, bool* out, size_t capacity);
-    /** @brief Start async readBitsLinkDirect. */
-    Error beginReadBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points, bool* out, size_t capacity, uint32_t now_ms);
-    /** @brief Write bits to a link direct device (16-point units). */
-    Error writeBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const bool* values, size_t count);
-    /** @brief Start async writeBitsLinkDirect. */
-    Error beginWriteBitsLinkDirect(uint8_t j_net, DeviceCode code, uint32_t dev_no, const bool* values, size_t count, uint32_t now_ms);
-
-    // --- Memory Read / Write (command 0x0613 / 0x1613) ---
-
-    /**
-     * @brief Read words from PLC memory (command 0x0613).
-     * @param head_address 32-bit starting memory address.
-     * @param word_length Number of words to read.
-     * @param out Output buffer.
-     * @param capacity Capacity of out buffer (in elements).
-     */
-    Error readMemoryWords(uint32_t head_address, uint16_t word_length, uint16_t* out, size_t capacity);
-    /** @brief Start async readMemoryWords. */
-    Error beginReadMemoryWords(uint32_t head_address, uint16_t word_length, uint16_t* out, size_t capacity, uint32_t now_ms);
-    /** @brief Write words to PLC memory (command 0x1613). */
-    Error writeMemoryWords(uint32_t head_address, const uint16_t* values, size_t count);
-    /** @brief Start async writeMemoryWords. */
-    Error beginWriteMemoryWords(uint32_t head_address, const uint16_t* values, size_t count, uint32_t now_ms);
-
-    // --- Extend Unit Read / Write (command 0x0601 / 0x1601) ---
-
-    /**
-     * @brief Read raw bytes from an extend unit (command 0x0601).
-     * @param head_address 32-bit starting address.
-     * @param byte_length Number of bytes to read.
-     * @param module_no Configured Extend Unit module I/O number.
-     * @param out Output buffer.
-     * @param capacity Capacity of out buffer in bytes.
-     */
-    Error readExtendUnitBytes(uint32_t head_address, uint16_t byte_length, uint16_t module_no, uint8_t* out, size_t capacity);
-    /** @brief Start async readExtendUnitBytes. */
-    Error beginReadExtendUnitBytes(uint32_t head_address, uint16_t byte_length, uint16_t module_no, uint8_t* out, size_t capacity, uint32_t now_ms);
-    /** @brief Read words from an extend unit (command 0x0601). */
-    Error readExtendUnitWords(uint32_t head_address, uint16_t word_length, uint16_t module_no, uint16_t* out, size_t capacity);
-    /** @brief Read single word from an extend unit. */
-    Error readExtendUnitWord(uint32_t head_address, uint16_t module_no, uint16_t& value);
-    /** @brief Read single DWord (2 words, little-endian) from an extend unit. */
-    Error readExtendUnitDWord(uint32_t head_address, uint16_t module_no, uint32_t& value);
-    /** @brief Write raw bytes to an extend unit (command 0x1601). */
-    Error writeExtendUnitBytes(uint32_t head_address, uint16_t module_no, const uint8_t* data, size_t byte_length);
-    /** @brief Start async writeExtendUnitBytes. */
-    Error beginWriteExtendUnitBytes(uint32_t head_address, uint16_t module_no, const uint8_t* data, size_t byte_length, uint32_t now_ms);
-    /** @brief Write words to an extend unit (command 0x1601). */
-    Error writeExtendUnitWords(uint32_t head_address, uint16_t module_no, const uint16_t* values, size_t count);
-    /** @brief Write single word to an extend unit. */
-    Error writeExtendUnitWord(uint32_t head_address, uint16_t module_no, uint16_t value);
-    /** @brief Write single DWord (2 words, little-endian) to an extend unit. */
-    Error writeExtendUnitDWord(uint32_t head_address, uint16_t module_no, uint32_t value);
 
     // --- Label Read / Write (commands 0x041A / 0x141A / 0x041C / 0x141B) ---
 
@@ -1536,8 +1596,25 @@ class SlmpClient {
     friend struct detail::SlmpClientAccess;
 
     Error validateWordReadWriteAdmission(const DeviceAddress& device);
-    Error validateModuleBufWordReadWriteAdmission(uint16_t slot, bool use_hg, uint32_t dev_no);
-    Error validateLinkDirectWordReadWriteAdmission(uint8_t j_net, DeviceCode code, uint32_t dev_no);
+    Error validateExtendedWordReadWriteAdmission(const ExtendedDeviceSpec& device);
+    Error beginReadWordsModuleBufInternal(
+        uint16_t slot, bool use_hg, uint32_t dev_no, uint16_t points,
+        uint16_t* out, size_t capacity, uint32_t now_ms);
+    Error beginWriteWordsModuleBufInternal(
+        uint16_t slot, bool use_hg, uint32_t dev_no,
+        const uint16_t* values, size_t count, uint32_t now_ms);
+    Error beginReadWordsLinkDirectInternal(
+        uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points,
+        uint16_t* out, size_t capacity, uint32_t now_ms);
+    Error beginWriteWordsLinkDirectInternal(
+        uint8_t j_net, DeviceCode code, uint32_t dev_no,
+        const uint16_t* values, size_t count, uint32_t now_ms);
+    Error beginReadBitsLinkDirectInternal(
+        uint8_t j_net, DeviceCode code, uint32_t dev_no, uint16_t points,
+        bool* out, size_t capacity, uint32_t now_ms);
+    Error beginWriteBitsLinkDirectInternal(
+        uint8_t j_net, DeviceCode code, uint32_t dev_no,
+        const bool* values, size_t count, uint32_t now_ms);
     Error beginCompoundDeadline(uint32_t now_ms);
     Error beginCompoundDeadlineNow();
     void endCompoundDeadline();
@@ -1574,10 +1651,6 @@ class SlmpClient {
             WriteWordsLinkDirect,   ///< Link direct write words, sub 0x0080
             ReadLinkDirectBits,     ///< Link direct read bits, sub 0x0081
             WriteBitsLinkDirect,    ///< Link direct write bits, sub 0x0081
-            ReadMemoryWords,        ///< Memory read (0x0613)
-            WriteMemoryWords,       ///< Memory write (0x1613)
-            ReadExtendUnitBytes,    ///< Extend unit read (0x0601)
-            WriteExtendUnitBytes,   ///< Extend unit write (0x1601)
             ReadArrayLabels,           ///< Label array read (0x041A)
             WriteArrayLabels,          ///< Label array write (0x141A)
             ReadRandomLabels,          ///< Label random read (0x041C)
@@ -1669,7 +1742,7 @@ class SlmpClient {
     void setPlcError(uint16_t end_code, const uint8_t* response_data, size_t response_length);
     void setProfileFeatureError(ProfileFeatureKey feature_key, const char* state, const char* evidence);
     Error ensureProfileFeatureAllowed(ProfileFeatureKey feature_key);
-    Error ensureExtProfileFeatureAllowed(const ExtDeviceSpec& spec);
+    Error ensureExtProfileFeatureAllowed(const ExtendedDeviceSpec& spec);
 
     ITransport& transport_;
     // Caller-owned complete request frame and the final in-frame payload view.
