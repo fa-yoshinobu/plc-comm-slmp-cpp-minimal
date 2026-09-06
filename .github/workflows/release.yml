@@ -49,6 +49,12 @@ jobs:
         with:
           ref: ${{ steps.version.outputs.tag }}
 
+      # The GitHub-generated source zip is a release artifact, so it is verified
+      # here rather than on every push.
+      - name: Verify self-contained source archive
+        shell: pwsh
+        run: ./scripts/check_source_archive.ps1
+
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
