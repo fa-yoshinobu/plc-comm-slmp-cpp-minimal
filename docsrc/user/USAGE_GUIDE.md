@@ -139,7 +139,7 @@ request target. Construct a separate client with the destination CPU target
 when a write must be reflected there. A write can return a normal end code
 without changing the intended CPU buffer when the selected request target
 identifies a different CPU or Own Station. Cross-CPU reads remain valid. See the
-shared [iQ-R target guidance](https://fa-yoshinobu.github.io/plc-comm-docs-site/plc-setup/slmp/iq-r/#multi-cpu-cpu-buffer-target).
+shared [iQ-R target guidance](https://plc-comm-docs-site.fa-labo.com/plc-setup/slmp/iq-r/#multi-cpu-cpu-buffer-target).
 
 CPU buffer memory uses `U3En\G...` and CPU periodic buffer memory uses
 `U3En\HG...`, where `n` is `0` through `3`. Thus `U3E0\HG...` through
@@ -335,7 +335,7 @@ if (unlockErr == slmp::Error::Ok) {
 ```
 
 For `C200`-series password end codes, see the shared
-[SLMP Troubleshooting & Codes](https://fa-yoshinobu.github.io/plc-comm-docs-site/plc-setup/slmp/troubleshooting-codes/)
+[SLMP Troubleshooting & Codes](https://plc-comm-docs-site.fa-labo.com/plc-setup/slmp/troubleshooting-codes/)
 page.
 
 ## SLMP response end codes
@@ -766,7 +766,7 @@ void loop() {
 
 `slmp::highlevel::readDeviceRangeCatalogForPlcProfile` reads live device range bounds while asserting one explicit profile. The requested profile must exactly equal `SlmpClient::plcProfile()`, including unit-specific identities; sharing a base family is not enough. A mismatch returns `InvalidArgument` before any transport write. The API does not auto-discover the PLC profile.
 The catalog is for diagnostics and application-layer validation. Normal read/write helpers do not use it to reject addresses by configured upper bound before sending a request.
-The source rules for this catalog are maintained in the shared [SLMP device ranges](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/profile-reference/device-ranges/) reference.
+The source rules for this catalog are maintained in the shared [SLMP device ranges](https://plc-comm-docs-site.fa-labo.com/slmp/profile-reference/device-ranges/) reference.
 
 For profiles requiring live `Z`/`ZR` range probes, this function is an explicit
 read-only aggregate. It validates and snapshots the complete profile, rule, and

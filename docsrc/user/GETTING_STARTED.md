@@ -183,7 +183,7 @@ void loop() {
 
 1. The board joins the same network as your PLC.
 2. The serial monitor prints `PLC connected`.
-3. The PLC-side communication data code is Binary and the port/open setting matches your transport; see the [MELSEC PLC Setup Guide](https://fa-yoshinobu.github.io/plc-comm-docs-site/plc-setup/).
+3. The PLC-side communication data code is Binary and the port/open setting matches your transport; see the [MELSEC PLC Setup Guide](https://plc-comm-docs-site.fa-labo.com/plc-setup/).
 4. PLC-side RUN-time write permission is enabled before you run a write example where the PLC exposes that setting.
 5. `D100:U` prints a stable value or a value you expect from the PLC.
 6. The write test uses a safe address reserved for bring-up.

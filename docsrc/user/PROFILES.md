@@ -2,7 +2,7 @@
 
 The high-level API requires one explicit PLC profile. The selected profile controls frame type, low-level compatibility mode, string `X` and `Y` numbering rules, device-range catalog selection, and target-specific command guards.
 
-For cross-profile capability and device-range details, see the [SLMP Profile Reference](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/profile-reference/).
+For cross-profile capability and device-range details, see the [SLMP Profile Reference](https://plc-comm-docs-site.fa-labo.com/slmp/profile-reference/).
 
 Profile selection is intentionally not inferred from `ReadTypeName`, model
 text, or model code. Some PLCs and network paths cannot return reliable type

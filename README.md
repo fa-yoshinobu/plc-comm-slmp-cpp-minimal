@@ -10,11 +10,11 @@ The library requires strict ISO C++17. GNU language extensions and C++20 syntax 
 
 ## PLC Comm Family
 
-This library is part of the plc-comm family. See the [package matrix](https://fa-yoshinobu.github.io/plc-comm-docs-site/package-matrix/) for protocol, language, registry, and install-command mapping.
+This library is part of the plc-comm family. See the [package matrix](https://plc-comm-docs-site.fa-labo.com/package-matrix/) for protocol, language, registry, and install-command mapping.
 
 ## Supported PLC profiles
 
-The maintained profile table is in [PLC profiles](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/PROFILES/). Choose one exact canonical PLC profile from that table.
+The maintained profile table is in [PLC profiles](https://plc-comm-docs-site.fa-labo.com/slmp/cpp/PROFILES/). Choose one exact canonical PLC profile from that table.
 
 ## Strict profile
 
@@ -22,7 +22,7 @@ The maintained profile table is in [PLC profiles](https://fa-yoshinobu.github.io
 
 ## Supported device types
 
-The maintained device and range tables are in the [SLMP Profile Reference](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/profile-reference/). Use that page for supported device families, address syntax, and profile-specific notes.
+The maintained device and range tables are in the [SLMP Profile Reference](https://plc-comm-docs-site.fa-labo.com/slmp/profile-reference/). Use that page for supported device families, address syntax, and profile-specific notes.
 
 ## Installation
 
@@ -94,15 +94,15 @@ missing or fails, the transport closes the socket and reports connection failure
 
 | Page | Use it for |
 | --- | --- |
-| [Full documentation site](https://fa-yoshinobu.github.io/plc-comm-docs-site/) | Unified docs for all PLC communication libraries. |
-| [Getting started](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/GETTING_STARTED/) | Install the library, choose a profile, and make your first read and write. |
-| [Usage guide](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/USAGE_GUIDE/) | Use the low-level and high-level APIs in application code. |
-| [API reference](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/API_REFERENCE/) | Generated reference for the public C++ headers. |
-| [SLMP profile reference](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/profile-reference/) | Device families, value types, address forms, and profile limits. |
-| [PLC profiles](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/PROFILES/) | Canonical profile names, API selectors, frame types, compatibility modes, and cautions. |
-| [Gotchas](https://fa-yoshinobu.github.io/plc-comm-docs-site/slmp/cpp/GOTCHAS/) | Check whether this library has any current library-specific caveats. |
-| [Performance](https://fa-yoshinobu.github.io/plc-comm-docs-site/performance/) | See measured latency, throughput, and long-run soak results from real PLC hardware. |
-| [Choosing a Language](https://fa-yoshinobu.github.io/plc-comm-docs-site/choosing-a-language/) | Compare the .NET, Python, Rust, C++, and Node-RED implementations before you pick one. |
+| [Full documentation site](https://plc-comm-docs-site.fa-labo.com/) | Unified docs for all PLC communication libraries. |
+| [Getting started](https://plc-comm-docs-site.fa-labo.com/slmp/cpp/GETTING_STARTED/) | Install the library, choose a profile, and make your first read and write. |
+| [Usage guide](https://plc-comm-docs-site.fa-labo.com/slmp/cpp/USAGE_GUIDE/) | Use the low-level and high-level APIs in application code. |
+| [API reference](https://plc-comm-docs-site.fa-labo.com/slmp/cpp/API_REFERENCE/) | Generated reference for the public C++ headers. |
+| [SLMP profile reference](https://plc-comm-docs-site.fa-labo.com/slmp/profile-reference/) | Device families, value types, address forms, and profile limits. |
+| [PLC profiles](https://plc-comm-docs-site.fa-labo.com/slmp/cpp/PROFILES/) | Canonical profile names, API selectors, frame types, compatibility modes, and cautions. |
+| [Gotchas](https://plc-comm-docs-site.fa-labo.com/slmp/cpp/GOTCHAS/) | Check whether this library has any current library-specific caveats. |
+| [Performance](https://plc-comm-docs-site.fa-labo.com/performance/) | See measured latency, throughput, and long-run soak results from real PLC hardware. |
+| [Choosing a Language](https://plc-comm-docs-site.fa-labo.com/choosing-a-language/) | Compare the .NET, Python, Rust, C++, and Node-RED implementations before you pick one. |
 | [Examples](examples/README.md) | Maintained example folders and PlatformIO commands. |
 
 ## License and registry
