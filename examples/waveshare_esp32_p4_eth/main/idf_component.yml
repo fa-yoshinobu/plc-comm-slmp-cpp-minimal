@@ -1,0 +1,6 @@
+dependencies:
+  idf: ">=5.5,<6.1"
+  espressif/ip101:
+    version: "^1.0.0"
+    rules:
+      - if: "idf_version >= 6.0"

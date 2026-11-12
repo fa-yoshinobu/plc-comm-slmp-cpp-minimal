@@ -92,6 +92,8 @@ missing or fails, the transport closes the socket and reports connection failure
 
 ## Documentation
 
+For Waveshare ESP32-P4-ETH wired Ethernet, see the [ESP-IDF TCP example](examples/waveshare_esp32_p4_eth/README.md).
+
 | Page | Use it for |
 | --- | --- |
 | [Full documentation site](https://plc-comm-docs-site.fa-labo.com/) | Unified docs for all PLC communication libraries. |

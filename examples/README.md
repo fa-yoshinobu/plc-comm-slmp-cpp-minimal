@@ -10,6 +10,7 @@ Use only test addresses that are safe for your PLC program before you run any wr
 
 | Folder | Command | Notes |
 | --- | --- | --- |
+| [`waveshare_esp32_p4_eth`](waveshare_esp32_p4_eth/README.md) | In that folder: `idf.py set-target esp32p4 build` | ESP-IDF wired Ethernet TCP sample; read-only D100 polling with reconnect. |
 | `esp32_devkitc_low_level` | `pio run -e esp32-devkitc-low-level -t upload` | Uploads the smallest direct `slmp::SlmpClient` TCP example to ESP32-DevKitC. |
 | `esp32_devkitc_high_level` | `pio run -e esp32-devkitc-high-level -t upload` | Uploads the high-level `slmp::highlevel` TCP example to ESP32-DevKitC. |
 | `esp32_devkitc_polling_reconnect` | `pio run -e esp32-devkitc-polling-reconnect -t upload` | Uploads the read-only UDP polling reconnect example to ESP32-DevKitC. |
