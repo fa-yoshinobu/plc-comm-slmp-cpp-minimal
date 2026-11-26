@@ -245,6 +245,7 @@ class ArduinoUdpTransport : public ITransport {
         remote_port_ = port;
         connected_ = (udp_.begin(local_port_) == 1);
         packet_available_ = 0;
+        discarding_packet_ = false;
         return connected_;
     }
 
@@ -253,6 +254,7 @@ class ArduinoUdpTransport : public ITransport {
         udp_.stop();
         connected_ = false;
         packet_available_ = 0;
+        discarding_packet_ = false;
     }
 
     /** @brief True if the transport is initialized. */
@@ -319,24 +321,20 @@ class ArduinoUdpTransport : public ITransport {
         if (!connected_) {
             return 0U;
         }
-        while (packet_available_ == 0U) {
+        if (packet_available_ > 0U) return packet_available_;
+        if (!discarding_packet_) {
             const int packet_size = udp_.parsePacket();
             if (packet_size <= 0) return 0U;
-            const size_t packet_bytes = static_cast<size_t>(packet_size);
-            if (udp_.remoteIP() != remote_ip_ || udp_.remotePort() != remote_port_) {
-                uint8_t discard[32];
-                size_t remaining = packet_bytes;
-                while (remaining > 0U) {
-                    const size_t chunk = remaining < sizeof(discard) ? remaining : sizeof(discard);
-                    const int discarded = udp_.read(discard, chunk);
-                    if (discarded <= 0) return 0U;
-                    remaining -= static_cast<size_t>(discarded);
-                }
-                continue;
+            if (udp_.remoteIP() == remote_ip_ && udp_.remotePort() == remote_port_) {
+                packet_available_ = static_cast<size_t>(packet_size);
+                return packet_available_;
             }
-            packet_available_ = packet_bytes;
         }
-        return packet_available_;
+        // Yield after one chunk so update() can check the request deadline.
+        uint8_t discard[32];
+        udp_.read(discard, sizeof(discard));
+        discarding_packet_ = udp_.available() > 0;
+        return 0U;
     }
 
     /** @brief Yield to the Arduino scheduler/network stack for at most the supplied bound. */
@@ -373,6 +371,7 @@ class ArduinoUdpTransport : public ITransport {
     uint16_t remote_port_ = 0;
     uint16_t local_port_ = 0;
     size_t packet_available_ = 0;
+    bool discarding_packet_ = false;
     bool connected_ = false;
 };
 

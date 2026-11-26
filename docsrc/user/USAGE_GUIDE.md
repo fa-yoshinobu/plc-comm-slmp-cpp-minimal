@@ -62,6 +62,9 @@ This complete TCP setup creates the transport, buffers, `slmp::SlmpClient`, and 
 For UDP transport, keep the same host `192.168.250.100` and use UDP port `1035`.
 `ArduinoUdpTransport` requires a numeric remote IP address and discards every
 datagram whose source IP address or port differs from that configured endpoint.
+Each poll discards at most 32 bytes from one such datagram. The next poll
+continues where it left off, so `update()` can check the request deadline
+while other datagrams are still queued.
 
 ```cpp
 #include <Arduino.h>

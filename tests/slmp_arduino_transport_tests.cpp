@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <algorithm>
 #include <cstring>
+#include <deque>
+#include <utility>
 #include <vector>
 
 #define SLMP_ENABLE_UDP_TRANSPORT 1
@@ -54,7 +56,12 @@ class FakeUdp final : public UDP {
         assigned_local_port_ = port == 0U ? next_ephemeral_port_++ : port;
         return begin_result_;
     }
-    void stop() override { stopped_ = true; }
+    void stop() override {
+        stopped_ = true;
+        packets_.clear();
+        incoming_ = {};
+        incoming_offset_ = 0U;
+    }
     int beginPacket(const char* host, uint16_t port) override {
         packet_host_ = host == nullptr ? "" : host;
         packet_port_ = port;
@@ -66,32 +73,26 @@ class FakeUdp final : public UDP {
         return length;
     }
     int parsePacket() override {
-        if (incoming_offset_ < incoming_data_.size()) return static_cast<int>(incoming_data_.size() - incoming_offset_);
-        return 0;
+        assert(available() == 0);
+        if (packets_.empty()) return 0;
+        incoming_ = std::move(packets_.front());
+        packets_.pop_front();
+        incoming_offset_ = 0U;
+        return available();
     }
-    IPAddress remoteIP() override { return incoming_ip_; }
-    uint16_t remotePort() override { return incoming_port_; }
-    int available() override { return static_cast<int>(incoming_data_.size() - incoming_offset_); }
+    IPAddress remoteIP() override { return incoming_.ip; }
+    uint16_t remotePort() override { return incoming_.port; }
+    int available() override { return static_cast<int>(incoming_.data.size() - incoming_offset_); }
     int read(uint8_t* out, size_t length) override {
-        const size_t count = std::min(length, incoming_data_.size() - incoming_offset_);
+        const size_t count = std::min(length, incoming_.data.size() - incoming_offset_);
         if (count == 0U) return 0;
-        std::memcpy(out, incoming_data_.data() + incoming_offset_, count);
+        std::memcpy(out, incoming_.data.data() + incoming_offset_, count);
         incoming_offset_ += count;
         return static_cast<int>(count);
     }
 
-    void queuePacket(const char* ip, uint16_t port, std::initializer_list<uint8_t> data) {
-        incoming_ip_.fromString(ip);
-        incoming_port_ = port;
-        incoming_data_.assign(data);
-        incoming_offset_ = 0U;
-    }
-
-    void queuePacket(const char* ip, uint16_t port, const std::vector<uint8_t>& data) {
-        incoming_ip_.fromString(ip);
-        incoming_port_ = port;
-        incoming_data_ = data;
-        incoming_offset_ = 0U;
+    void queuePacket(const char* ip, uint16_t port, std::vector<uint8_t> data) {
+        packets_.push_back({IPAddress(ip), port, std::move(data)});
     }
 
     static uint16_t next_ephemeral_port_;
@@ -103,9 +104,13 @@ class FakeUdp final : public UDP {
     int begin_packet_result_ = 1;
     int end_packet_result_ = 1;
     bool stopped_ = false;
-    IPAddress incoming_ip_;
-    uint16_t incoming_port_ = 0U;
-    std::vector<uint8_t> incoming_data_;
+    struct Packet {
+        IPAddress ip;
+        uint16_t port;
+        std::vector<uint8_t> data;
+    };
+    Packet incoming_{};
+    std::deque<Packet> packets_;
     std::vector<uint8_t> outgoing_data_;
     size_t incoming_offset_ = 0U;
 };
@@ -297,12 +302,19 @@ int main() {
         FakeUdp udp;
         slmp::ArduinoUdpTransport transport(udp);
         assert(transport.connect("192.0.2.40", 1035U));
-        udp.queuePacket("192.0.2.41", 1035U, {0xD0U, 0x00U});
-        assert(transport.available() == 0U);
+        udp.queuePacket("192.0.2.41", 1035U, std::vector<uint8_t>(33U, 0xAAU));
         udp.queuePacket("192.0.2.40", 1036U, {0xD0U, 0x00U});
-        assert(transport.available() == 0U);
         udp.queuePacket("192.0.2.40", 1035U, {0xD0U, 0x00U, 0x01U});
+        assert(transport.available() == 0U);
+        assert(udp.available() == 1);
+        size_t remaining = 99U;
+        assert(transport.currentDatagramBytesRemaining(remaining) && remaining == 0U);
+        uint8_t byte = 0xFFU;
+        assert(transport.read(&byte, 1U) == 0U && byte == 0xFFU);
+        assert(transport.available() == 0U);
         assert(transport.available() == 3U);
+        assert(transport.read(&byte, 1U) == 1U && byte == 0xD0U);
+        assert(transport.available() == 2U);
     }
     for (const slmp::PlcProfile profile : {slmp::PlcProfile::IqR, slmp::PlcProfile::IqF}) {
         FakeUdp udp;
@@ -429,6 +441,24 @@ int main() {
         assert(!plc.connected());
         assert(value == 0x6666U);
         assert(plc.trafficStats().rx_bytes == rx_before_short_prefix);
+
+        assert(plc.connect("192.0.2.50", 1035U));
+        assert(plc.setTimeoutMs(5U) == slmp::Error::Ok);
+        const uint32_t start = started_at + 4U;
+        assert(plc.beginReadWords(slmp::dev::D(profile, slmp::dev::dec(104)),
+                                  1U, &value, 1U, start) == slmp::Error::Ok);
+        plc.update(start);
+        udp.queuePacket("192.0.2.51", 1035U, std::vector<uint8_t>(64U, 0xAAU));
+        plc.update(start + 4U);
+        assert(plc.isBusy() && udp.available() == 32);
+        plc.update(start + 5U);
+        assert(plc.lastError() == slmp::Error::Timeout);
+        assert(!plc.isBusy() && !plc.connected());
+        assert(value == 0x6666U);
+
+        assert(plc.connect("192.0.2.50", 1035U));
+        udp.queuePacket("192.0.2.50", 1035U, {0xD0U});
+        assert(transport.available() == 1U);
     }
     return 0;
 }
